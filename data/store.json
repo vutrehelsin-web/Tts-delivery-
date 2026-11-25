@@ -1,0 +1,53 @@
+{
+  "clonedVoices": [
+    {
+      "id": "clone-qa-palermo",
+      "name": "Agustina (Clon QA · Palermo)",
+      "roleTitle": "Perfil Clonado de Prueba — Retención",
+      "department": "Retención y Fidelización",
+      "region": "Buenos Aires (Rioplatense)",
+      "category": "cloned_test",
+      "baseVoice": "Kore",
+      "stylePrompt": "Cloned test persona modeled on a soft-spoken 30-year-old female supervisor from Palermo. Intimate microphone proximity, calm de-escalation inflection, smooth Rioplatense voseo.",
+      "traits": [
+        "Perfil de prueba",
+        "Desescalamiento",
+        "Baja sibilancia"
+      ],
+      "sampleTranscript": "Hola, quedate tranquilo que lo revisamos juntos ahora mismo para darte una solución.",
+      "createdAt": "2026-02-10T14:30:00.000Z"
+    },
+    {
+      "id": "clone-qa-ivr",
+      "name": "Micaela (Clon QA · IVR Bancario)",
+      "roleTitle": "Perfil Clonado de Prueba — IVR & Validación",
+      "department": "Atención al Cliente",
+      "region": "Buenos Aires (Rioplatense)",
+      "category": "cloned_test",
+      "baseVoice": "Zephyr",
+      "stylePrompt": "Cloned test persona modeled on an Argentine institutional IVR announcer. Neutral-warm tone, crisp enunciation of digits and menu options, studio clarity.",
+      "traits": [
+        "Perfil de prueba",
+        "Lectura de dígitos",
+        "IVR"
+      ],
+      "sampleTranscript": "Bienvenido al centro de atención. Por favor, ingresá los ocho dígitos de tu DNI seguidos de numeral.",
+      "createdAt": "2026-02-14T09:15:00.000Z"
+    }
+  ],
+  "clips": [
+    {
+      "id": "clip-1ebe0497-84e7-4e95-986d-fd33d3093082",
+      "mode": "single",
+      "voiceId": "valentina-ar",
+      "voiceName": "Valentina Gómez",
+      "title": "Bienvenida IVR y Validación DNI",
+      "textPreview": "Hola, gracias por comunicarte con Atención al Cliente. <breath> Soy Valentina. Para agilizar tu consulta, ¿me decís tu nombre y los últimos ",
+      "durationSec": 10.4,
+      "latencyMs": 3934,
+      "model": "gemini-3.8-flash-tts",
+      "audioUrl": "/api/clips/clip-1ebe0497-84e7-4e95-986d-fd33d3093082.wav",
+      "createdAt": "2026-11-25T16:35:49.395Z"
+    }
+  ]
+}
