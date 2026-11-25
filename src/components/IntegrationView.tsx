@@ -1,8 +1,10 @@
 import { useState } from 'react';
-import { Check, Copy, Loader2, Play, Terminal } from 'lucide-react';
+import { Check, Copy, Download, Loader2, Play, Terminal } from 'lucide-react';
 import type { GeneratedClip, ProsodyOverrides, VoiceProfile } from '../types/voice';
 import {
   buildCurlSnippet,
+  buildExportConfigFilename,
+  buildExportConfigPayload,
   buildNodeSnippet,
   buildStyleDirective,
 } from '../utils/voiceLogic';
@@ -25,6 +27,7 @@ export function IntegrationView({
 }: IntegrationViewProps) {
   const [tab, setTab] = useState<'curl' | 'node' | 'sip'>('curl');
   const [copied, setCopied] = useState(false);
+  const [exported, setExported] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
   const [testResponseJson, setTestResponseJson] = useState<string | null>(null);
   const [testClip, setTestClip] = useState<GeneratedClip | null>(null);
@@ -84,6 +87,28 @@ Content-Type: application/json
     } catch {
       // Fallback ignored if clipboard blocked
     }
+  }
+
+  function handleExportConfig() {
+    if (!activeVoice) return;
+    const payload = buildExportConfigPayload({
+      voice: activeVoice,
+      scriptText: sampleText,
+      overrides,
+      endpointOrigin: origin,
+    });
+    const json = JSON.stringify(payload, null, 2);
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = buildExportConfigFilename(activeVoice.id, payload.exportedAt);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setExported(true);
+    window.setTimeout(() => setExported(false), 1800);
   }
 
   async function handleLiveEndpointTest() {
@@ -250,24 +275,45 @@ Content-Type: application/json
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleLiveEndpointTest}
-            disabled={isTesting}
-            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-60 transition-colors"
-          >
-            {isTesting ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Ejecutando POST /api/tts/single...</span>
-              </>
-            ) : (
-              <>
-                <Play className="w-4 h-4" />
-                <span>Probar Endpoint en Vivo</span>
-              </>
-            )}
-          </button>
+          <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={handleLiveEndpointTest}
+              disabled={isTesting}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-60 transition-colors"
+            >
+              {isTesting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Ejecutando POST /api/tts/single...</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-4 h-4" />
+                  <span>Probar Endpoint en Vivo</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleExportConfig}
+              disabled={!activeVoice}
+              className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700/80 disabled:opacity-60 transition-colors"
+            >
+              {exported ? (
+                <>
+                  <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                  <span>Configuración Exportada</span>
+                </>
+              ) : (
+                <>
+                  <Download className="w-4 h-4" />
+                  <span>Exportar Configuración</span>
+                </>
+              )}
+            </button>
+          </div>
 
           {testError && (
             <div className="p-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-xs text-red-800 dark:text-red-200">

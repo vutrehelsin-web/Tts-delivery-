@@ -228,3 +228,87 @@ console.log("Audio listo:", audioUrl, durationSec, latencyMs);`;
 function warmthOrDefault(w: WarmthPreset): WarmthPreset {
   return w || 'equilibrada';
 }
+
+export interface ExportedVoiceConfig {
+  schemaVersion: '1.0';
+  exportedAt: string;
+  endpoint: string;
+  voice: {
+    id: string;
+    name: string;
+    roleTitle: string;
+    department: CallCenterDepartment;
+    region: ArgentineRegion;
+    category: VoiceProfile['category'];
+    baseVoice: GeminiVoiceName;
+    stylePrompt: string;
+    traits: string[];
+  };
+  script: {
+    text: string;
+    characterCount: number;
+  };
+  prosody: {
+    pace: PacePreset;
+    warmth: WarmthPreset;
+    environment: AcousticEnv;
+    customDirection: string;
+  };
+  resolvedStyleDirective: string;
+  requestPayload: {
+    voiceId: string;
+    text: string;
+    overrides: ProsodyOverrides;
+  };
+}
+
+export function buildExportConfigPayload(params: {
+  voice: VoiceProfile;
+  scriptText: string;
+  overrides: ProsodyOverrides;
+  endpointOrigin?: string;
+  exportedAt?: string;
+}): ExportedVoiceConfig {
+  const cleanOrigin = (params.endpointOrigin || 'http://localhost:3000').replace(/\/+$/, '');
+  const cleanScript = params.scriptText.trim();
+  const normalizedOverrides = {
+    pace: params.overrides.pace,
+    warmth: warmthOrDefault(params.overrides.warmth),
+    environment: params.overrides.environment,
+    customDirection: params.overrides.customDirection?.trim() ?? '',
+  };
+
+  return {
+    schemaVersion: '1.0',
+    exportedAt: params.exportedAt ?? new Date().toISOString(),
+    endpoint: `${cleanOrigin}/api/tts/single`,
+    voice: {
+      id: params.voice.id,
+      name: params.voice.name,
+      roleTitle: params.voice.roleTitle,
+      department: params.voice.department,
+      region: params.voice.region,
+      category: params.voice.category,
+      baseVoice: params.voice.baseVoice,
+      stylePrompt: params.voice.stylePrompt,
+      traits: [...params.voice.traits],
+    },
+    script: {
+      text: cleanScript,
+      characterCount: cleanScript.length,
+    },
+    prosody: normalizedOverrides,
+    resolvedStyleDirective: buildStyleDirective(params.voice, normalizedOverrides),
+    requestPayload: {
+      voiceId: params.voice.id,
+      text: cleanScript,
+      overrides: normalizedOverrides,
+    },
+  };
+}
+
+export function buildExportConfigFilename(voiceId: string, exportedAt?: string): string {
+  const safeVoiceId = sanitizeId(voiceId) || 'voice';
+  const datePart = (exportedAt || new Date().toISOString()).slice(0, 10).replace(/[^0-9-]/g, '');
+  return `vozsur-config-${safeVoiceId}-${datePart}.json`;
+}

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildCurlSnippet,
+  buildExportConfigFilename,
+  buildExportConfigPayload,
   buildNodeSnippet,
   buildStyleDirective,
   estimateWavDurationSec,
@@ -155,4 +157,51 @@ test('integration snippet builders include active voice and endpoint', () => {
     environment: 'estudio',
   });
   assert.match(node, /fetch\("https:\/\/vozsur\.example\/api\/tts\/single"/);
+});
+
+test('buildExportConfigPayload and buildExportConfigFilename produce valid export JSON structure', () => {
+  const payload = buildExportConfigPayload({
+    voice: {
+      id: 'julieta-misiones-ar',
+      name: 'Julieta Acosta',
+      roleTitle: 'Retención y Atención Cercana (NEA)',
+      department: 'Retención y Fidelización',
+      region: 'Posadas (Misiones)',
+      category: 'base_ar',
+      baseVoice: 'Kore',
+      stylePrompt: 'Warm melodic NEA cadence.',
+      traits: ['Tonada misionera', 'Trato sereno'],
+      createdAt: '2026-01-15T10:00:00.000Z',
+    },
+    scriptText: '  Hola, ¿cómo estás? Te llamo desde Posadas.  ',
+    overrides: {
+      pace: 'pausado',
+      warmth: 'calida',
+      environment: 'telefonia_sip',
+      customDirection: '  Enfatizar claridad  ',
+    },
+    endpointOrigin: 'https://voz.tudominio.com/',
+    exportedAt: '2026-11-25T12:00:00.000Z',
+  });
+
+  assert.equal(payload.schemaVersion, '1.0');
+  assert.equal(payload.endpoint, 'https://voz.tudominio.com/api/tts/single');
+  assert.equal(payload.voice.id, 'julieta-misiones-ar');
+  assert.equal(payload.voice.region, 'Posadas (Misiones)');
+  assert.equal(payload.script.text, 'Hola, ¿cómo estás? Te llamo desde Posadas.');
+  assert.equal(payload.script.characterCount, payload.script.text.length);
+  assert.equal(payload.prosody.pace, 'pausado');
+  assert.equal(payload.prosody.customDirection, 'Enfatizar claridad');
+  assert.match(payload.resolvedStyleDirective, /Posadas, Misiones NEA/);
+  assert.equal(payload.requestPayload.voiceId, 'julieta-misiones-ar');
+  assert.equal(payload.requestPayload.overrides.environment, 'telefonia_sip');
+
+  assert.equal(
+    buildExportConfigFilename('julieta-misiones-ar', '2026-11-25T12:00:00.000Z'),
+    'vozsur-config-julieta-misiones-ar-2026-11-25.json'
+  );
+  assert.equal(
+    buildExportConfigFilename('../bad/id', '2026-11-25T12:00:00.000Z'),
+    'vozsur-config-badid-2026-11-25.json'
+  );
 });
