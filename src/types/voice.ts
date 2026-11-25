@@ -13,7 +13,8 @@ export type ArgentineRegion =
   | 'Buenos Aires (Rioplatense)'
   | 'Córdoba'
   | 'Rosario'
-  | 'Mendoza';
+  | 'Mendoza'
+  | 'Posadas (Misiones)';
 
 export type PacePreset = 'pausado' | 'natural' | 'agil';
 export type WarmthPreset = 'formal' | 'equilibrada' | 'calida';

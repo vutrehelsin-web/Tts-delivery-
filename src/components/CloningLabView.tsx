@@ -38,6 +38,7 @@ const REGIONS: ArgentineRegion[] = [
   'Córdoba',
   'Rosario',
   'Mendoza',
+  'Posadas (Misiones)',
 ];
 
 export function CloningLabView({

@@ -57,6 +57,20 @@ export const BASE_ARGENTINE_VOICES: VoiceProfile[] = [
     traits: ['Ritmo pausado', 'Paciente', 'Precisión técnica'],
     createdAt: '2026-01-15T10:00:00.000Z',
   },
+  {
+    id: 'julieta-misiones-ar',
+    name: 'Julieta Acosta',
+    roleTitle: 'Retención y Atención Cercana (NEA)',
+    department: 'Retención y Fidelización',
+    region: 'Posadas (Misiones)',
+    category: 'base_ar',
+    baseVoice: 'Kore',
+    avatarUrl: '/src/assets/images/avatar_julieta_misiones_1795625437424.jpg',
+    stylePrompt:
+      'Warm, calm 27-year-old Argentine woman from Posadas, Misiones. Soft melodic NEA Litoral inflection, gentle approachable smile, soothing cadence ideal for retention and empathetic customer care.',
+    traits: ['Tonada misionera', 'Trato sereno', 'Empatía cercana'],
+    createdAt: '2026-01-15T10:00:00.000Z',
+  },
 ];
 
 export const INITIAL_CLONED_TEST_VOICES: VoiceProfile[] = [

@@ -36,6 +36,23 @@ test('buildStyleDirective includes Argentine Rioplatense inflection and override
   assert.equal(result.includes('..'), false);
 });
 
+test('buildStyleDirective supports Posadas (Misiones) regional inflection', () => {
+  const result = buildStyleDirective(
+    {
+      region: 'Posadas (Misiones)',
+      department: 'Retención y Fidelización',
+      stylePrompt: 'Soft melodic NEA cadence',
+    },
+    {
+      pace: 'natural',
+      warmth: 'calida',
+      environment: 'estudio',
+    }
+  );
+  assert.match(result, /Posadas, Misiones NEA/);
+  assert.match(result, /Soft melodic NEA cadence/);
+});
+
 test('validateSingleTtsInput rejects empty text, missing voice, and oversized payloads', () => {
   assert.equal(validateSingleTtsInput('', 'valentina-ar').valid, false);
   assert.equal(validateSingleTtsInput('Hola, ¿cómo estás?', '').valid, false);

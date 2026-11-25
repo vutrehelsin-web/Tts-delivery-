@@ -45,6 +45,8 @@ const REGION_DIRECTIVE: Record<ArgentineRegion, string> = {
     'Authentic female Argentine Litoral/Rosarino Spanish accent, soft Rioplatense cadence and natural voseo',
   Mendoza:
     'Authentic female Argentine Cuyano (Mendoza) Spanish accent, clear articulation and gentle cadence',
+  'Posadas (Misiones)':
+    'Authentic female Argentine Misionero (Posadas, Misiones NEA) Spanish accent, soft melodic Litoral cadence with warm open vowels, gentle s-aspiration balance, natural voseo, and unhurried friendly inflection',
 };
 
 export function isValidGeminiVoice(value: string): value is GeminiVoiceName {
