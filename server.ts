@@ -14,10 +14,11 @@ import {
 import {
   addClonedVoice,
   findVoiceById,
-  getClipFilePath,
-  getSampleFilePath,
+  isSupabaseConfigured,
   listAllVoices,
   listClips,
+  readClipAudio,
+  readSampleAudio,
   removeClip,
   removeClonedVoice,
   saveClipAudio,
@@ -74,6 +75,7 @@ function normalizeOverrides(raw: unknown): ProsodyOverrides {
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', true);
   app.use(express.json({ limit: '12mb' }));
 
   app.get('/api/health', (_req, res) => {
@@ -81,11 +83,18 @@ async function startServer() {
       ok: true,
       modelTts: 'gemini-3.8-flash-tts',
       modelText: 'gemini-4-hydrogen',
+      storageBackend: isSupabaseConfigured() ? 'supabase' : 'local',
     });
   });
 
-  app.get('/api/voices', (_req, res) => {
-    res.json({ voices: listAllVoices() });
+  app.get('/api/voices', async (_req, res) => {
+    try {
+      const voices = await listAllVoices();
+      return res.json({ voices });
+    } catch (err) {
+      console.error('[GET /api/voices]', err);
+      return res.status(500).json({ error: 'No se pudieron cargar los perfiles de voz.' });
+    }
   });
 
   app.post('/api/voices/clone', async (req, res) => {
@@ -154,7 +163,7 @@ async function startServer() {
 
       const sampleAudioUrl =
         sampleBase64 && sampleMimeType
-          ? saveReferenceSample(sampleBase64, sampleMimeType)
+          ? await saveReferenceSample(sampleBase64, sampleMimeType)
           : undefined;
 
       const newVoice: VoiceProfile = {
@@ -172,7 +181,7 @@ async function startServer() {
         createdAt: new Date().toISOString(),
       };
 
-      addClonedVoice(newVoice);
+      await addClonedVoice(newVoice);
       return res.status(201).json({ voice: newVoice });
     } catch (err) {
       const mapped = mapGeminiError(err);
@@ -181,14 +190,19 @@ async function startServer() {
     }
   });
 
-  app.delete('/api/voices/:id', (req, res) => {
-    const deleted = removeClonedVoice(req.params.id);
-    if (!deleted) {
-      return res.status(404).json({
-        error: 'No se encontró la voz clonada o pertenece al catálogo base protegido.',
-      });
+  app.delete('/api/voices/:id', async (req, res) => {
+    try {
+      const deleted = await removeClonedVoice(req.params.id);
+      if (!deleted) {
+        return res.status(404).json({
+          error: 'No se encontró la voz clonada o pertenece al catálogo base protegido.',
+        });
+      }
+      return res.json({ ok: true });
+    } catch (err) {
+      console.error('[DELETE /api/voices/:id]', err);
+      return res.status(500).json({ error: 'No se pudo eliminar el perfil de voz.' });
     }
-    return res.json({ ok: true });
   });
 
   app.post('/api/scripts/adapt', async (req, res) => {
@@ -242,7 +256,7 @@ async function startServer() {
         return res.status(400).json({ error: validation.error });
       }
 
-      const voice = findVoiceById(voiceId);
+      const voice = await findVoiceById(voiceId);
       if (!voice) {
         return res.status(404).json({ error: 'No se encontró el perfil de voz seleccionado.' });
       }
@@ -257,7 +271,7 @@ async function startServer() {
       });
 
       const durationSec = estimateWavDurationSec(wavBuffer.byteLength);
-      const clip = saveClipAudio(wavBuffer, {
+      const clip = await saveClipAudio(wavBuffer, {
         mode: 'single',
         voiceId: voice.id,
         voiceName: voice.name,
@@ -300,7 +314,7 @@ async function startServer() {
         return res.status(400).json({ error: validation.error });
       }
 
-      const voice = findVoiceById(voiceId);
+      const voice = await findVoiceById(voiceId);
       if (!voice) {
         return res.status(404).json({ error: 'No se encontró la voz argentina seleccionada.' });
       }
@@ -326,7 +340,7 @@ async function startServer() {
 
       const durationSec = estimateWavDurationSec(wavBuffer.byteLength);
       const firstLine = lines.find((l) => l.text.trim())?.text.trim() ?? '';
-      const clip = saveClipAudio(wavBuffer, {
+      const clip = await saveClipAudio(wavBuffer, {
         mode: 'dialogue',
         voiceId: voice.id,
         voiceName: `${voice.name} + Cliente (${clientVoiceName})`,
@@ -353,7 +367,7 @@ async function startServer() {
         overrides?: unknown;
       };
       const voiceId = typeof body.voiceId === 'string' ? body.voiceId : '';
-      const voice = findVoiceById(voiceId);
+      const voice = await findVoiceById(voiceId);
       if (!voice) {
         return res.status(404).json({ error: 'Seleccioná un perfil de voz válido.' });
       }
@@ -385,7 +399,7 @@ async function startServer() {
             voiceName: voice.baseVoice,
           });
           const durationSec = estimateWavDurationSec(wavBuffer.byteLength);
-          const clip = saveClipAudio(wavBuffer, {
+          const clip = await saveClipAudio(wavBuffer, {
             mode: 'qa_batch',
             voiceId: voice.id,
             voiceName: voice.name,
@@ -424,33 +438,57 @@ async function startServer() {
     }
   });
 
-  app.get('/api/clips', (_req, res) => {
-    res.json({ clips: listClips() });
+  app.get('/api/clips', async (_req, res) => {
+    try {
+      const clips = await listClips();
+      return res.json({ clips });
+    } catch (err) {
+      console.error('[GET /api/clips]', err);
+      return res.status(500).json({ error: 'No se pudo cargar el historial de clips.' });
+    }
   });
 
-  app.get('/api/clips/:filename', (req, res) => {
-    const filePath = getClipFilePath(req.params.filename);
-    if (!filePath) {
-      return res.status(404).json({ error: 'Clip de audio no encontrado.' });
+  app.get('/api/clips/:filename', async (req, res) => {
+    try {
+      const buffer = await readClipAudio(req.params.filename);
+      if (!buffer) {
+        return res.status(404).json({ error: 'Clip de audio no encontrado.' });
+      }
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Content-Length', String(buffer.byteLength));
+      return res.send(buffer);
+    } catch (err) {
+      console.error('[GET /api/clips/:filename]', err);
+      return res.status(500).json({ error: 'Error al leer el clip de audio.' });
     }
-    res.setHeader('Content-Type', 'audio/wav');
-    return res.sendFile(filePath);
   });
 
-  app.delete('/api/clips/:id', (req, res) => {
-    const deleted = removeClip(req.params.id);
-    if (!deleted) {
-      return res.status(404).json({ error: 'Clip no encontrado.' });
+  app.delete('/api/clips/:id', async (req, res) => {
+    try {
+      const deleted = await removeClip(req.params.id);
+      if (!deleted) {
+        return res.status(404).json({ error: 'Clip no encontrado.' });
+      }
+      return res.json({ ok: true });
+    } catch (err) {
+      console.error('[DELETE /api/clips/:id]', err);
+      return res.status(500).json({ error: 'Error al eliminar el clip.' });
     }
-    return res.json({ ok: true });
   });
 
-  app.get('/api/samples/:filename', (req, res) => {
-    const filePath = getSampleFilePath(req.params.filename);
-    if (!filePath) {
-      return res.status(404).json({ error: 'Muestra de voz no encontrada.' });
+  app.get('/api/samples/:filename', async (req, res) => {
+    try {
+      const sample = await readSampleAudio(req.params.filename);
+      if (!sample) {
+        return res.status(404).json({ error: 'Muestra de voz no encontrada.' });
+      }
+      res.setHeader('Content-Type', sample.contentType);
+      res.setHeader('Content-Length', String(sample.buffer.byteLength));
+      return res.send(sample.buffer);
+    } catch (err) {
+      console.error('[GET /api/samples/:filename]', err);
+      return res.status(500).json({ error: 'Error al leer la muestra de voz.' });
     }
-    return res.sendFile(filePath);
   });
 
   const isProd = process.env.NODE_ENV === 'production';
@@ -470,7 +508,9 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`VozSur Studio server running on http://0.0.0.0:${PORT}`);
+    console.log(
+      `VozSur Studio server running on http://0.0.0.0:${PORT} (storage: ${isSupabaseConfigured() ? 'supabase' : 'local'})`
+    );
   });
 }
 
