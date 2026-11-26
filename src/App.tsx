@@ -7,24 +7,49 @@ import {
   Mic2,
   Moon,
   Plus,
+  SlidersHorizontal,
   Sun,
   X,
 } from 'lucide-react';
-import { BASE_ARGENTINE_VOICES, CALL_CENTER_TEMPLATES, INITIAL_CLONED_TEST_VOICES } from './data/catalog';
-import type { GeneratedClip, ProsodyOverrides, VoiceProfile } from './types/voice';
+import {
+  BASE_ARGENTINE_VOICES,
+  CALL_CENTER_TEMPLATES,
+  INITIAL_CLONED_TEST_VOICES,
+  VOICE_INTENTIONS,
+} from './data/catalog';
+import type {
+  ElevenLabsVoicePreset,
+  ElevenLabsVoiceSettings,
+  GeneratedClip,
+  PromptConfiguratorState,
+  ProsodyOverrides,
+  TtsEngine,
+  VoiceIntentionId,
+  VoiceProfile,
+} from './types/voice';
 import {
   applyThemeToDocument,
   persistTheme,
   resolveInitialTheme,
   type ThemeMode,
 } from './utils/theme';
+import {
+  loadActiveElevenLabsSlot,
+  loadElevenLabsPresets,
+  loadPromptConfiguratorState,
+  saveActiveElevenLabsSlot,
+  saveElevenLabsPresets,
+  savePromptConfiguratorState,
+} from './utils/presetsStorage';
+import { getIntentionById } from './utils/voiceLogic';
 import { StudioView } from './components/StudioView';
 import { CloningLabView } from './components/CloningLabView';
 import { QaBatchView } from './components/QaBatchView';
 import { IntegrationView } from './components/IntegrationView';
+import { PromptsAndElevenLabsView } from './components/PromptsAndElevenLabsView';
 import { VoiceAvatar } from './components/VoiceAvatar';
 
-type ActiveTab = 'studio' | 'cloning' | 'qa' | 'integration';
+type ActiveTab = 'studio' | 'cloning' | 'prompts' | 'qa' | 'integration';
 
 interface AppProps {
   initialTheme?: ThemeMode;
@@ -38,6 +63,12 @@ const NAV_ITEMS: Array<{
 }> = [
   { id: 'studio', label: 'Estudio de Voz', breadcrumb: 'Estudio de Voz', icon: AudioLines },
   { id: 'cloning', label: 'Clonación de Voz', breadcrumb: 'Clonación de Voz', icon: Mic2 },
+  {
+    id: 'prompts',
+    label: 'Prompts & ElevenLabs',
+    breadcrumb: 'Prompts y Presets ElevenLabs',
+    icon: SlidersHorizontal,
+  },
   { id: 'qa', label: 'Pruebas QA & Lote', breadcrumb: 'Pruebas QA y Lote', icon: CheckSquare },
   { id: 'integration', label: 'Integración API', breadcrumb: 'Integración API', icon: Code2 },
 ];
@@ -67,7 +98,23 @@ export default function App({ initialTheme }: AppProps) {
     warmth: 'equilibrada',
     environment: 'telefonia_sip',
     customDirection: '',
+    intentionId: 'atencion_empatica',
   });
+
+  const [engine, setEngine] = useState<TtsEngine>('gemini');
+  const [elevenlabsConfigured, setElevenlabsConfigured] = useState(false);
+  const [elevenLabsPresets, setElevenLabsPresets] = useState<ElevenLabsVoicePreset[]>(() =>
+    loadElevenLabsPresets(typeof window !== 'undefined' ? window.localStorage : null)
+  );
+  const [activeElevenLabsSlot, setActiveElevenLabsSlot] = useState<1 | 2 | 3>(() =>
+    loadActiveElevenLabsSlot(typeof window !== 'undefined' ? window.localStorage : null)
+  );
+  const [elevenLabsSettings, setElevenLabsSettings] = useState<ElevenLabsVoiceSettings>(
+    () => ({ ...VOICE_INTENTIONS[0].elevenLabsDefaults })
+  );
+  const [promptState, setPromptState] = useState<PromptConfiguratorState>(() =>
+    loadPromptConfiguratorState(typeof window !== 'undefined' ? window.localStorage : null)
+  );
 
   useEffect(() => {
     applyThemeToDocument(theme);
@@ -76,9 +123,10 @@ export default function App({ initialTheme }: AppProps) {
 
   async function refreshVoicesAndClips() {
     try {
-      const [voicesRes, clipsRes] = await Promise.all([
+      const [voicesRes, clipsRes, healthRes] = await Promise.all([
         fetch('/api/voices'),
         fetch('/api/clips'),
+        fetch('/api/health'),
       ]);
       if (voicesRes.ok) {
         const vData = (await voicesRes.json()) as { voices?: VoiceProfile[] };
@@ -92,6 +140,10 @@ export default function App({ initialTheme }: AppProps) {
           setClips(cData.clips);
         }
       }
+      if (healthRes.ok) {
+        const hData = (await healthRes.json()) as { elevenlabsConfigured?: boolean };
+        setElevenlabsConfigured(Boolean(hData.elevenlabsConfigured));
+      }
     } catch {
       // Keep fallback seed catalog if offline during initial mount
     }
@@ -102,7 +154,50 @@ export default function App({ initialTheme }: AppProps) {
   }, []);
 
   const selectedVoice = voices.find((v) => v.id === selectedVoiceId) ?? voices[0];
+  const activePreset =
+    elevenLabsPresets.find((p) => p.slot === activeElevenLabsSlot) ?? elevenLabsPresets[0];
   const currentNav = NAV_ITEMS.find((n) => n.id === activeTab) ?? NAV_ITEMS[0];
+
+  function handleSelectIntention(id: VoiceIntentionId) {
+    const intention = getIntentionById(id);
+    setOverrides((prev) => ({
+      ...prev,
+      intentionId: id,
+      pace: intention.recommendedPace,
+      warmth: intention.recommendedWarmth,
+    }));
+    setElevenLabsSettings({ ...intention.elevenLabsDefaults });
+  }
+
+  function handleSelectElevenLabsSlot(slot: 1 | 2 | 3) {
+    setActiveElevenLabsSlot(slot);
+    saveActiveElevenLabsSlot(slot, typeof window !== 'undefined' ? window.localStorage : null);
+  }
+
+  function handleSaveElevenLabsPreset(updated: ElevenLabsVoicePreset) {
+    setElevenLabsPresets((prev) => {
+      const next = prev.map((p) => (p.slot === updated.slot ? updated : p));
+      return saveElevenLabsPresets(
+        next,
+        typeof window !== 'undefined' ? window.localStorage : null
+      );
+    });
+  }
+
+  function handleChangePromptState(next: PromptConfiguratorState) {
+    setPromptState(next);
+    savePromptConfiguratorState(next, typeof window !== 'undefined' ? window.localStorage : null);
+  }
+
+  function handleApplyConfiguredPrompt(prompt: string, suggestedScript?: string) {
+    setOverrides((prev) => ({
+      ...prev,
+      configuredPrompt: prompt,
+    }));
+    if (suggestedScript && suggestedScript.trim()) {
+      setScriptText(suggestedScript.trim());
+    }
+  }
 
   function handleSelectTab(tab: ActiveTab) {
     setActiveTab(tab);
@@ -309,6 +404,16 @@ export default function App({ initialTheme }: AppProps) {
               onChangeOverrides={setOverrides}
               onClipGenerated={handleClipGenerated}
               onOpenCloningTab={() => handleSelectTab('cloning')}
+              engine={engine}
+              onChangeEngine={setEngine}
+              elevenLabsPresets={elevenLabsPresets}
+              activeElevenLabsSlot={activeElevenLabsSlot}
+              onSelectElevenLabsSlot={handleSelectElevenLabsSlot}
+              elevenLabsSettings={elevenLabsSettings}
+              onChangeElevenLabsSettings={setElevenLabsSettings}
+              elevenlabsConfigured={elevenlabsConfigured}
+              onSelectIntention={handleSelectIntention}
+              onOpenPromptsTab={() => handleSelectTab('prompts')}
             />
           )}
 
@@ -319,6 +424,28 @@ export default function App({ initialTheme }: AppProps) {
               onVoiceDeleted={handleVoiceDeleted}
               onTestInStudio={(voiceId) => {
                 setSelectedVoiceId(voiceId);
+                handleSelectTab('studio');
+              }}
+            />
+          )}
+
+          {activeTab === 'prompts' && (
+            <PromptsAndElevenLabsView
+              voices={voices}
+              selectedVoiceId={selectedVoiceId}
+              overrides={overrides}
+              onSelectIntention={handleSelectIntention}
+              elevenLabsPresets={elevenLabsPresets}
+              activeSlot={activeElevenLabsSlot}
+              onSelectActiveSlot={handleSelectElevenLabsSlot}
+              onSavePreset={handleSaveElevenLabsPreset}
+              elevenlabsConfigured={elevenlabsConfigured}
+              promptState={promptState}
+              onChangePromptState={handleChangePromptState}
+              onApplyConfiguredPrompt={handleApplyConfiguredPrompt}
+              onActivateElevenLabsInStudio={(slot) => {
+                handleSelectElevenLabsSlot(slot);
+                setEngine('elevenlabs');
                 handleSelectTab('studio');
               }}
             />
@@ -342,6 +469,9 @@ export default function App({ initialTheme }: AppProps) {
               scriptText={scriptText}
               overrides={overrides}
               onClipGenerated={handleClipGenerated}
+              engine={engine}
+              activePreset={activePreset}
+              elevenLabsSettings={elevenLabsSettings}
             />
           )}
         </main>

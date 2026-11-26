@@ -1,14 +1,21 @@
+import { PROMPT_SPEECH_RULES, VOICE_INTENTIONS } from '../data/catalog.ts';
 import type {
   AcousticEnv,
   ArgentineRegion,
   CallCenterDepartment,
   DialogueLine,
+  ElevenLabsModelId,
+  ElevenLabsVoicePreset,
+  ElevenLabsVoiceSettings,
   GeminiVoiceName,
   PacePreset,
   ProsodyOverrides,
+  TtsEngine,
+  VoiceIntentionId,
+  VoiceIntentionOption,
   VoiceProfile,
   WarmthPreset,
-} from '../types/voice';
+} from '../types/voice.ts';
 
 const ALLOWED_GEMINI_VOICES: ReadonlySet<string> = new Set([
   'Kore',
@@ -57,19 +64,29 @@ export function sanitizeId(raw: string): string {
   return raw.replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
+export function getIntentionById(id?: VoiceIntentionId): VoiceIntentionOption {
+  return VOICE_INTENTIONS.find((item) => item.id === id) ?? VOICE_INTENTIONS[0];
+}
+
 export function buildStyleDirective(
   voice: Pick<VoiceProfile, 'stylePrompt' | 'region' | 'department'>,
   overrides: ProsodyOverrides
 ): string {
   const regionNote = REGION_DIRECTIVE[voice.region] ?? REGION_DIRECTIVE['Buenos Aires (Rioplatense)'];
+  const intention = overrides.intentionId ? getIntentionById(overrides.intentionId) : null;
   const parts = [
     regionNote,
     `Role: ${voice.department} specialist`,
     voice.stylePrompt.trim(),
+    intention ? intention.promptFragment : '',
     PACE_MAP[overrides.pace],
     WARMTH_MAP[overrides.warmth],
     ENV_MAP[overrides.environment],
   ];
+
+  if (overrides.configuredPrompt && overrides.configuredPrompt.trim().length > 0) {
+    parts.push(overrides.configuredPrompt.trim());
+  }
 
   if (overrides.customDirection && overrides.customDirection.trim().length > 0) {
     parts.push(overrides.customDirection.trim());
@@ -169,6 +186,78 @@ export function estimateWavDurationSec(byteLength: number): number {
   return Math.round((pcmBytes / 48000) * 10) / 10;
 }
 
+/**
+ * ElevenLabs mp3_44100_128 outputs CBR 128 kbps = 16,000 bytes/sec.
+ */
+export function estimateMp3DurationSec(byteLength: number): number {
+  if (byteLength <= 0) return 0;
+  return Math.round((byteLength / 16000) * 10) / 10;
+}
+
+export function isValidElevenLabsVoiceId(voiceId: string): boolean {
+  return /^[a-zA-Z0-9_-]{8,64}$/.test(voiceId.trim());
+}
+
+export function validateElevenLabsTtsInput(text: string, voiceId: string): ValidationResult {
+  const trimmedVoiceId = voiceId.trim();
+  if (!trimmedVoiceId) {
+    return {
+      valid: false,
+      error: 'Configurá un Voice ID válido de ElevenLabs en alguno de los 3 presets.',
+    };
+  }
+  if (!isValidElevenLabsVoiceId(trimmedVoiceId)) {
+    return {
+      valid: false,
+      error: 'El Voice ID de ElevenLabs debe tener entre 8 y 64 caracteres alfanuméricos.',
+    };
+  }
+  const trimmedText = text.trim();
+  if (!trimmedText) {
+    return { valid: false, error: 'Escribí un guion o texto para sintetizar con ElevenLabs.' };
+  }
+  if (trimmedText.length > 4000) {
+    return {
+      valid: false,
+      error: 'El texto supera el límite de 4.000 caracteres por solicitud.',
+    };
+  }
+  return { valid: true };
+}
+
+export function buildConfiguredPrompt(params: {
+  voiceName: string;
+  region: ArgentineRegion;
+  department: CallCenterDepartment;
+  intentionId: VoiceIntentionId;
+  needPreset: string;
+  goal: string;
+  audienceProfile: string;
+  speechRules: string[];
+  extraNotes?: string;
+}): string {
+  const intention = getIntentionById(params.intentionId);
+  const selectedRules = PROMPT_SPEECH_RULES.filter((r) => params.speechRules.includes(r.id)).map(
+    (r) => r.directive
+  );
+
+  const segments = [
+    `Voice persona: ${params.voiceName} (${params.region}, ${params.department})`,
+    `Intention (${intention.label}): ${intention.promptFragment}`,
+    params.goal.trim() ? `Call objective (${params.needPreset}): ${params.goal.trim()}` : '',
+    params.audienceProfile.trim() ? `Caller context: ${params.audienceProfile.trim()}` : '',
+    ...selectedRules,
+    params.extraNotes?.trim() ? `Additional direction: ${params.extraNotes.trim()}` : '',
+  ];
+
+  return (
+    segments
+      .map((s) => s.trim().replace(/\.+$/, ''))
+      .filter(Boolean)
+      .join('. ') + '.'
+  );
+}
+
 export function formatDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds <= 0) return '0.0 s';
   return `${seconds.toFixed(1)} s`;
@@ -232,6 +321,7 @@ function warmthOrDefault(w: WarmthPreset): WarmthPreset {
 export interface ExportedVoiceConfig {
   schemaVersion: '1.0';
   exportedAt: string;
+  engine: TtsEngine;
   endpoint: string;
   voice: {
     id: string;
@@ -244,6 +334,19 @@ export interface ExportedVoiceConfig {
     stylePrompt: string;
     traits: string[];
   };
+  intention?: {
+    id: VoiceIntentionId;
+    label: string;
+    promptFragment: string;
+  };
+  configuredPrompt?: string;
+  elevenLabs?: {
+    presetSlot: 1 | 2 | 3;
+    presetLabel: string;
+    voiceId: string;
+    modelId: ElevenLabsModelId;
+    voiceSettings: ElevenLabsVoiceSettings;
+  };
   script: {
     text: string;
     characterCount: number;
@@ -253,11 +356,15 @@ export interface ExportedVoiceConfig {
     warmth: WarmthPreset;
     environment: AcousticEnv;
     customDirection: string;
+    intentionId?: VoiceIntentionId;
+    configuredPrompt?: string;
   };
   resolvedStyleDirective: string;
   requestPayload: {
     voiceId: string;
     text: string;
+    modelId?: ElevenLabsModelId;
+    voiceSettings?: ElevenLabsVoiceSettings;
     overrides: ProsodyOverrides;
   };
 }
@@ -268,7 +375,11 @@ export function buildExportConfigPayload(params: {
   overrides: ProsodyOverrides;
   endpointOrigin?: string;
   exportedAt?: string;
+  engine?: TtsEngine;
+  elevenLabsPreset?: ElevenLabsVoicePreset;
+  elevenLabsSettings?: ElevenLabsVoiceSettings;
 }): ExportedVoiceConfig {
+  const engine: TtsEngine = params.engine ?? 'gemini';
   const cleanOrigin = (params.endpointOrigin || 'http://localhost:3000').replace(/\/+$/, '');
   const cleanScript = params.scriptText.trim();
   const normalizedOverrides = {
@@ -276,12 +387,26 @@ export function buildExportConfigPayload(params: {
     warmth: warmthOrDefault(params.overrides.warmth),
     environment: params.overrides.environment,
     customDirection: params.overrides.customDirection?.trim() ?? '',
+    ...(params.overrides.intentionId ? { intentionId: params.overrides.intentionId } : {}),
+    ...(params.overrides.configuredPrompt?.trim()
+      ? { configuredPrompt: params.overrides.configuredPrompt.trim() }
+      : {}),
   };
+
+  const intentionOpt = params.overrides.intentionId
+    ? getIntentionById(params.overrides.intentionId)
+    : undefined;
+
+  const isEleven = engine === 'elevenlabs' && Boolean(params.elevenLabsPreset);
+  const endpoint = isEleven
+    ? `${cleanOrigin}/api/tts/elevenlabs`
+    : `${cleanOrigin}/api/tts/single`;
 
   return {
     schemaVersion: '1.0',
     exportedAt: params.exportedAt ?? new Date().toISOString(),
-    endpoint: `${cleanOrigin}/api/tts/single`,
+    engine,
+    endpoint,
     voice: {
       id: params.voice.id,
       name: params.voice.name,
@@ -293,17 +418,49 @@ export function buildExportConfigPayload(params: {
       stylePrompt: params.voice.stylePrompt,
       traits: [...params.voice.traits],
     },
+    ...(intentionOpt
+      ? {
+          intention: {
+            id: intentionOpt.id,
+            label: intentionOpt.label,
+            promptFragment: intentionOpt.promptFragment,
+          },
+        }
+      : {}),
+    ...(normalizedOverrides.configuredPrompt
+      ? { configuredPrompt: normalizedOverrides.configuredPrompt }
+      : {}),
+    ...(isEleven && params.elevenLabsPreset && params.elevenLabsSettings
+      ? {
+          elevenLabs: {
+            presetSlot: params.elevenLabsPreset.slot,
+            presetLabel: params.elevenLabsPreset.label,
+            voiceId: params.elevenLabsPreset.voiceId,
+            modelId: params.elevenLabsPreset.modelId,
+            voiceSettings: { ...params.elevenLabsSettings },
+          },
+        }
+      : {}),
     script: {
       text: cleanScript,
       characterCount: cleanScript.length,
     },
     prosody: normalizedOverrides,
     resolvedStyleDirective: buildStyleDirective(params.voice, normalizedOverrides),
-    requestPayload: {
-      voiceId: params.voice.id,
-      text: cleanScript,
-      overrides: normalizedOverrides,
-    },
+    requestPayload:
+      isEleven && params.elevenLabsPreset
+        ? {
+            voiceId: params.elevenLabsPreset.voiceId,
+            text: cleanScript,
+            modelId: params.elevenLabsPreset.modelId,
+            voiceSettings: params.elevenLabsSettings,
+            overrides: normalizedOverrides,
+          }
+        : {
+            voiceId: params.voice.id,
+            text: cleanScript,
+            overrides: normalizedOverrides,
+          },
   };
 }
 

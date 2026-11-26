@@ -1,12 +1,20 @@
 import { useState } from 'react';
 import { Check, Copy, Download, Loader2, Play, Terminal } from 'lucide-react';
-import type { GeneratedClip, ProsodyOverrides, VoiceProfile } from '../types/voice';
+import type {
+  ElevenLabsVoicePreset,
+  ElevenLabsVoiceSettings,
+  GeneratedClip,
+  ProsodyOverrides,
+  TtsEngine,
+  VoiceProfile,
+} from '../types/voice';
 import {
   buildCurlSnippet,
   buildExportConfigFilename,
   buildExportConfigPayload,
   buildNodeSnippet,
   buildStyleDirective,
+  getIntentionById,
 } from '../utils/voiceLogic';
 import { AudioPlayerBar } from './AudioPlayerBar';
 
@@ -16,6 +24,9 @@ interface IntegrationViewProps {
   scriptText: string;
   overrides: ProsodyOverrides;
   onClipGenerated: (clip: GeneratedClip) => void;
+  engine: TtsEngine;
+  activePreset: ElevenLabsVoicePreset;
+  elevenLabsSettings: ElevenLabsVoiceSettings;
 }
 
 export function IntegrationView({
@@ -24,6 +35,9 @@ export function IntegrationView({
   scriptText,
   overrides,
   onClipGenerated,
+  engine,
+  activePreset,
+  elevenLabsSettings,
 }: IntegrationViewProps) {
   const [tab, setTab] = useState<'curl' | 'node' | 'sip'>('curl');
   const [copied, setCopied] = useState(false);
@@ -40,31 +54,58 @@ export function IntegrationView({
     scriptText.trim() ||
     'Hola, gracias por comunicarte con Atención al Cliente. ¿Me confirmás tu DNI?';
 
-  const curlCode = buildCurlSnippet({
-    origin,
-    voiceId: activeVoice?.id ?? 'valentina-ar',
-    text: sampleText,
-    pace: overrides.pace,
-    warmth: overrides.warmth,
-    environment: overrides.environment,
-  });
+  const curlCode =
+    engine === 'elevenlabs'
+      ? `curl -X POST "${origin}/api/tts/elevenlabs" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "voiceId": "${activePreset.voiceId}",
+    "voiceLabel": "${activePreset.label}",
+    "modelId": "${activePreset.modelId}",
+    "text": ${JSON.stringify(sampleText.slice(0, 180))},
+    "voiceSettings": ${JSON.stringify(elevenLabsSettings)}
+  }'`
+      : buildCurlSnippet({
+          origin,
+          voiceId: activeVoice?.id ?? 'valentina-ar',
+          text: sampleText,
+          pace: overrides.pace,
+          warmth: overrides.warmth,
+          environment: overrides.environment,
+        });
 
-  const nodeCode = buildNodeSnippet({
-    origin,
-    voiceId: activeVoice?.id ?? 'valentina-ar',
-    text: sampleText,
-    pace: overrides.pace,
-    warmth: overrides.warmth,
-    environment: overrides.environment,
-  });
+  const nodeCode =
+    engine === 'elevenlabs'
+      ? `const response = await fetch("${origin}/api/tts/elevenlabs", {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({
+    voiceId: "${activePreset.voiceId}",
+    voiceLabel: "${activePreset.label}",
+    modelId: "${activePreset.modelId}",
+    text: ${JSON.stringify(sampleText.slice(0, 180))},
+    voiceSettings: ${JSON.stringify(elevenLabsSettings)}
+  })
+});
+
+const { clip } = await response.json();
+console.log("Audio MP3 listo:", clip.audioUrl, clip.durationSec);`
+      : buildNodeSnippet({
+          origin,
+          voiceId: activeVoice?.id ?? 'valentina-ar',
+          text: sampleText,
+          pace: overrides.pace,
+          warmth: overrides.warmth,
+          environment: overrides.environment,
+        });
 
   const sipCode = `// Ejemplo de flujo Asterisk / Twilio ARI -> VozSur Studio
-// 1. Solicitar audio WAV 24kHz para el turno de conversación
-POST ${origin}/api/tts/single
+// 1. Solicitar audio para el turno de conversación
+POST ${origin}${engine === 'elevenlabs' ? '/api/tts/elevenlabs' : '/api/tts/single'}
 Content-Type: application/json
 
 {
-  "voiceId": "${activeVoice?.id ?? 'valentina-ar'}",
+  "voiceId": "${engine === 'elevenlabs' ? activePreset.voiceId : activeVoice?.id ?? 'valentina-ar'}",
   "text": ${JSON.stringify(sampleText.slice(0, 140))},
   "overrides": {
     "pace": "${overrides.pace}",
@@ -73,11 +114,12 @@ Content-Type: application/json
   }
 }
 
-// 2. Respuesta: { "clip": { "audioUrl": "/api/clips/clip-xxx.wav", "durationSec": 4.2, "latencyMs": 820 } }
-// 3. Reproducir o transcodificar WAV a G.711 u-law / PCM 8kHz en el canal SIP.`;
+// 2. Respuesta: { "clip": { "audioUrl": "/api/clips/clip-xxx.${engine === 'elevenlabs' ? 'mp3' : 'wav'}", "durationSec": 4.2, "latencyMs": 820 } }
+// 3. Reproducir o transcodificar audio a G.711 u-law / PCM 8kHz en el canal SIP.`;
 
   const currentSnippet = tab === 'curl' ? curlCode : tab === 'node' ? nodeCode : sipCode;
   const stylePreview = activeVoice ? buildStyleDirective(activeVoice, overrides) : '';
+  const activeIntention = getIntentionById(overrides.intentionId);
 
   async function handleCopy() {
     try {
@@ -96,13 +138,19 @@ Content-Type: application/json
       scriptText: sampleText,
       overrides,
       endpointOrigin: origin,
+      engine,
+      elevenLabsPreset: activePreset,
+      elevenLabsSettings,
     });
     const json = JSON.stringify(payload, null, 2);
     const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = buildExportConfigFilename(activeVoice.id, payload.exportedAt);
+    link.download = buildExportConfigFilename(
+      engine === 'elevenlabs' ? activePreset.voiceId : activeVoice.id,
+      payload.exportedAt
+    );
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -118,15 +166,28 @@ Content-Type: application/json
     setTestResponseJson(null);
 
     try {
-      const res = await fetch('/api/tts/single', {
+      const endpoint = engine === 'elevenlabs' ? '/api/tts/elevenlabs' : '/api/tts/single';
+      const bodyPayload =
+        engine === 'elevenlabs'
+          ? {
+              voiceId: activePreset.voiceId,
+              voiceLabel: activePreset.label,
+              modelId: activePreset.modelId,
+              text: sampleText.slice(0, 260),
+              title: `API Test · ${activePreset.label}`,
+              voiceSettings: elevenLabsSettings,
+            }
+          : {
+              voiceId: activeVoice.id,
+              text: sampleText.slice(0, 260),
+              title: `API Test · ${activeVoice.name}`,
+              overrides,
+            };
+
+      const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          voiceId: activeVoice.id,
-          text: sampleText.slice(0, 260),
-          title: `API Test · ${activeVoice.name}`,
-          overrides,
-        }),
+        body: JSON.stringify(bodyPayload),
       });
       const data = (await res.json()) as {
         clip?: GeneratedClip;
@@ -232,6 +293,14 @@ Content-Type: application/json
               </div>
               <div className="p-3 flex items-center justify-between gap-3">
                 <span className="font-mono font-medium text-slate-900 dark:text-slate-100">
+                  POST /api/tts/elevenlabs
+                </span>
+                <span className="text-slate-600 dark:text-slate-400">
+                  Síntesis MP3 con Preset ElevenLabs y Voice Settings
+                </span>
+              </div>
+              <div className="p-3 flex items-center justify-between gap-3">
+                <span className="font-mono font-medium text-slate-900 dark:text-slate-100">
                   POST /api/qa/batch
                 </span>
                 <span className="text-slate-600 dark:text-slate-400">
@@ -258,18 +327,28 @@ Content-Type: application/json
 
           <div className="space-y-2 text-xs">
             <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-              <span className="text-slate-500 dark:text-slate-400">voiceId</span>
-              <span className="font-mono text-slate-900 dark:text-slate-100">{activeVoice?.id}</span>
+              <span className="text-slate-500 dark:text-slate-400">Motor activo</span>
+              <span className="font-mono text-slate-900 dark:text-slate-100">
+                {engine === 'elevenlabs' ? `ElevenLabs (${activePreset.modelId})` : 'Gemini TTS'}
+              </span>
             </div>
             <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
-              <span className="text-slate-500 dark:text-slate-400">Voz Base Gemini</span>
-              <span className="font-mono text-slate-900 dark:text-slate-100">{activeVoice?.baseVoice}</span>
+              <span className="text-slate-500 dark:text-slate-400">voiceId</span>
+              <span className="font-mono text-slate-900 dark:text-slate-100">
+                {engine === 'elevenlabs' ? activePreset.voiceId : activeVoice?.id}
+              </span>
+            </div>
+            <div className="flex justify-between py-1.5 border-b border-slate-100 dark:border-slate-800">
+              <span className="text-slate-500 dark:text-slate-400">Intencionalidad</span>
+              <span className="font-medium text-slate-900 dark:text-slate-100">
+                {activeIntention.label}
+              </span>
             </div>
             <div className="py-1.5 space-y-1">
               <span className="text-slate-500 dark:text-slate-400 block">
-                Directiva speechMetadata.style
+                Directiva / Prompt Activo
               </span>
-              <p className="font-mono text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-slate-950 p-2.5 rounded-lg border border-slate-100 dark:border-slate-800 leading-relaxed">
+              <p className="font-mono text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-slate-950 p-2.5 rounded-lg border border-slate-100 dark:border-slate-800 leading-relaxed max-h-36 overflow-y-auto">
                 {stylePreview}
               </p>
             </div>
@@ -285,7 +364,9 @@ Content-Type: application/json
               {isTesting ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Ejecutando POST /api/tts/single...</span>
+                  <span>
+                    Ejecutando POST {engine === 'elevenlabs' ? '/api/tts/elevenlabs' : '/api/tts/single'}...
+                  </span>
                 </>
               ) : (
                 <>

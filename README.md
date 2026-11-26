@@ -26,10 +26,12 @@ APP_URL="https://tu-servicio.onrender.com"
 SUPABASE_URL="https://TU_PROJECT_REF.supabase.co"
 SUPABASE_SERVICE_ROLE_KEY="TU_SUPABASE_SERVICE_ROLE_KEY"
 SUPABASE_STORAGE_BUCKET="vozsur-audio"
+ELEVENLABS_API_KEY="TU_ELEVENLABS_API_KEY"
 ```
 
 Notas importantes para Render:
 - **No definas `PORT` manualmente**: Render asigna el puerto de forma dinámica y `server.ts` lo toma automáticamente de `process.env.PORT`.
+- **ElevenLabs opcional**: Si agregás `ELEVENLABS_API_KEY`, podrás sintetizar MP3 y sincronizar voces de tu cuenta desde los 3 presets en **Prompts & ElevenLabs**.
 - **Persistencia con Supabase**: En Render el sistema de archivos local del contenedor es efímero entre reinicios o nuevos deploys. Con `SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY` configuradas, todas las voces clonadas, muestras de audio y clips `.wav` se guardan en Supabase Postgres y Storage privado. Si las omitís, la app funciona en modo local temporal (`storageBackend: "local"`).
 - **Facturación de Gemini**: Para uso continuo en producción o pruebas en lote, vinculá tu `GEMINI_API_KEY` al plan **Paid Tier** (pago por uso) desde Google AI Studio -> API Keys -> *Set up billing*.
 

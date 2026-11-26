@@ -370,3 +370,63 @@ Generá:
         : ['Perfil clonado', 'Acento argentino', 'Uso QA'],
   };
 }
+
+export async function refineVoicePromptWithGemini(params: {
+  voiceName: string;
+  region: ArgentineRegion;
+  department: CallCenterDepartment;
+  intentionLabel: string;
+  needPreset: string;
+  goal: string;
+  audienceProfile: string;
+  speechRules: string[];
+  extraNotes?: string;
+}): Promise<{ promptDirective: string; suggestedScript: string }> {
+  const ai = getAiClient();
+
+  const res = await withRetry(() =>
+    ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: `Diseñá una configuración de prompt de locución para call center argentino con estos datos:
+- Locutora/Perfil: ${params.voiceName}
+- Región: ${params.region}
+- Área: ${params.department}
+- Intencionalidad de voz: ${params.intentionLabel}
+- Escenario/Necesidad: ${params.needPreset}
+- Objetivo de la llamada: ${params.goal || 'Atención clara y resolutiva'}
+- Perfil del interlocutor: ${params.audienceProfile || 'Cliente general'}
+- Reglas requeridas: ${params.speechRules.join(', ') || 'Voseo argentino natural'}
+- Notas extra: ${params.extraNotes || 'Ninguna'}
+
+Devolvé un JSON con:
+1. "promptDirective": directiva técnica concisa en inglés (máx 65 palabras) lista para usar en speechMetadata.style / configurador de voz que capture intención, ritmo, tono argentino y reglas.
+2. "suggestedScript": un guion corto de prueba en español argentino (2 a 3 oraciones con voseo natural) que refleje exactamente ese objetivo e intencionalidad.`,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            promptDirective: { type: Type.STRING },
+            suggestedScript: { type: Type.STRING },
+          },
+          required: ['promptDirective', 'suggestedScript'],
+        },
+      },
+    })
+  );
+
+  const parsed = JSON.parse((res.text ?? '{}').trim()) as {
+    promptDirective?: string;
+    suggestedScript?: string;
+  };
+
+  return {
+    promptDirective:
+      parsed.promptDirective?.trim() ||
+      `Argentine call center female voice (${params.region}), ${params.intentionLabel} intention, clear articulation for ${params.department}.`,
+    suggestedScript:
+      parsed.suggestedScript?.trim() ||
+      'Hola, gracias por comunicarte. Quedate tranquilo que ya mismo revisamos tu consulta para resolverlo juntos.',
+  };
+}
+

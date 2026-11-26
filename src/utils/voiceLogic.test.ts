@@ -1,17 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildConfiguredPrompt,
   buildCurlSnippet,
   buildExportConfigFilename,
   buildExportConfigPayload,
   buildNodeSnippet,
   buildStyleDirective,
+  estimateMp3DurationSec,
   estimateWavDurationSec,
   formatDuration,
+  isValidElevenLabsVoiceId,
   isValidGeminiVoice,
   sanitizeId,
   validateCloneProfileInput,
   validateDialogueInput,
+  validateElevenLabsTtsInput,
   validateSingleTtsInput,
 } from './voiceLogic';
 
@@ -205,3 +209,104 @@ test('buildExportConfigPayload and buildExportConfigFilename produce valid expor
     'vozsur-config-badid-2026-11-25.json'
   );
 });
+
+test('ElevenLabs voiceId validation, TTS input validation, and MP3 duration estimation', () => {
+  assert.equal(isValidElevenLabsVoiceId('EXAVITQu4vr4xnSDxMaL'), true);
+  assert.equal(isValidElevenLabsVoiceId('../etc/passwd'), false);
+  assert.equal(isValidElevenLabsVoiceId('short'), false);
+
+  assert.equal(validateElevenLabsTtsInput('', 'EXAVITQu4vr4xnSDxMaL').valid, false);
+  assert.equal(validateElevenLabsTtsInput('Hola desde Buenos Aires', 'bad').valid, false);
+  assert.equal(validateElevenLabsTtsInput('Hola desde Buenos Aires', 'EXAVITQu4vr4xnSDxMaL').valid, true);
+
+  assert.equal(estimateMp3DurationSec(0), 0);
+  assert.equal(estimateMp3DurationSec(32000), 2.0);
+});
+
+test('buildConfiguredPrompt and buildStyleDirective include voice intention and rules', () => {
+  const prompt = buildConfiguredPrompt({
+    voiceName: 'Valentina Gómez',
+    region: 'Posadas (Misiones)',
+    department: 'Cobranzas',
+    intentionId: 'cobranza_firme',
+    needPreset: 'cobranza_preventiva',
+    goal: 'Acordar cuota sin interés',
+    audienceProfile: 'Titular con mora temprana',
+    speechRules: ['voseo_ar', 'digitos_claros'],
+    extraNotes: 'Pronunciar pesos argentinos claros',
+  });
+
+  assert.match(prompt, /Valentina Gómez/);
+  assert.match(prompt, /Cobranza y Acuerdos/);
+  assert.match(prompt, /Acordar cuota sin interés/);
+  assert.match(prompt, /Argentine voseo/);
+  assert.match(prompt, /DNI digits/);
+  assert.equal(prompt.includes('..'), false);
+
+  const directive = buildStyleDirective(
+    {
+      region: 'Buenos Aires (Rioplatense)',
+      department: 'Atención al Cliente',
+      stylePrompt: 'Warm porteña voice.',
+    },
+    {
+      pace: 'pausado',
+      warmth: 'calida',
+      environment: 'telefonia_sip',
+      intentionId: 'atencion_empatica',
+      configuredPrompt: prompt,
+    }
+  );
+  assert.match(directive, /Empathetic de-escalation intention/);
+  assert.match(directive, /Acordar cuota sin interés/);
+  assert.equal(directive.includes('..'), false);
+});
+
+test('buildExportConfigPayload includes ElevenLabs preset and intention when engine=elevenlabs', () => {
+  const exported = buildExportConfigPayload({
+    voice: {
+      id: 'valentina-ar',
+      name: 'Valentina Gómez',
+      roleTitle: 'Atención al Cliente',
+      department: 'Atención al Cliente',
+      region: 'Buenos Aires (Rioplatense)',
+      category: 'base_ar',
+      baseVoice: 'Kore',
+      stylePrompt: 'Warm porteña voice.',
+      traits: ['Voseo cálido'],
+      createdAt: '2026-01-15T10:00:00.000Z',
+    },
+    scriptText: 'Hola, gracias por comunicarte.',
+    overrides: {
+      pace: 'natural',
+      warmth: 'equilibrada',
+      environment: 'telefonia_sip',
+      intentionId: 'venta_consultiva',
+      configuredPrompt: 'Custom prompt directive.',
+    },
+    engine: 'elevenlabs',
+    elevenLabsPreset: {
+      slot: 1,
+      label: 'Preset 1 · Atención',
+      voiceId: 'EXAVITQu4vr4xnSDxMaL',
+      modelId: 'eleven_multilingual_v2',
+      notes: 'Test note',
+      updatedAt: '2026-11-25T00:00:00.000Z',
+    },
+    elevenLabsSettings: {
+      stability: 0.5,
+      similarityBoost: 0.8,
+      style: 0.4,
+      useSpeakerBoost: true,
+    },
+  });
+
+  assert.equal(exported.engine, 'elevenlabs');
+  assert.match(exported.endpoint, /\/api\/tts\/elevenlabs$/);
+  assert.equal(exported.elevenLabs?.voiceId, 'EXAVITQu4vr4xnSDxMaL');
+  assert.equal(exported.intention?.id, 'venta_consultiva');
+  assert.equal(exported.configuredPrompt, 'Custom prompt directive.');
+  assert.equal(exported.requestPayload.voiceId, 'EXAVITQu4vr4xnSDxMaL');
+  assert.equal(exported.requestPayload.modelId, 'eleven_multilingual_v2');
+});
+

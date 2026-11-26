@@ -390,7 +390,7 @@ export function QaBatchView({
                         </button>
                         <a
                           href={clip.audioUrl}
-                          download={`${clip.id}.wav`}
+                          download={`${clip.id}.${clip.audioUrl.endsWith('.mp3') ? 'mp3' : 'wav'}`}
                           aria-label={`Descargar ${clip.title}`}
                           className="p-1.5 rounded-md text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
                         >

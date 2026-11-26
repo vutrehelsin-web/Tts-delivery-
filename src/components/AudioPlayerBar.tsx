@@ -109,7 +109,9 @@ export function AudioPlayerBar({
                 </>
               )}
               <span aria-hidden="true">·</span>
-              <span className="font-mono tabular-nums">WAV 24kHz</span>
+              <span className="font-mono tabular-nums">
+                {src.toLowerCase().endsWith('.mp3') ? 'MP3 44.1kHz' : 'WAV 24kHz'}
+              </span>
             </div>
           </div>
         </div>
@@ -138,12 +140,12 @@ export function AudioPlayerBar({
 
           <a
             href={src}
-            download={`${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.wav`}
-            aria-label={`Descargar WAV de ${title}`}
+            download={`${title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.${src.toLowerCase().endsWith('.mp3') ? 'mp3' : 'wav'}`}
+            aria-label={`Descargar audio de ${title}`}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>WAV</span>
+            <span>{src.toLowerCase().endsWith('.mp3') ? 'MP3' : 'WAV'}</span>
           </a>
         </div>
       </div>

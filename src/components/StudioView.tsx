@@ -5,22 +5,32 @@ import {
   MessageSquare,
   Plus,
   RefreshCw,
+  SlidersHorizontal,
   Trash2,
   Volume2,
   Wand2,
 } from 'lucide-react';
-import { CALL_CENTER_TEMPLATES } from '../data/catalog';
+import { CALL_CENTER_TEMPLATES, VOICE_INTENTIONS } from '../data/catalog';
 import type {
   AcousticEnv,
   DialogueLine,
+  ElevenLabsVoicePreset,
+  ElevenLabsVoiceSettings,
   GeminiVoiceName,
   GeneratedClip,
   PacePreset,
   ProsodyOverrides,
+  TtsEngine,
+  VoiceIntentionId,
   VoiceProfile,
   WarmthPreset,
 } from '../types/voice';
-import { validateDialogueInput, validateSingleTtsInput } from '../utils/voiceLogic';
+import {
+  getIntentionById,
+  validateDialogueInput,
+  validateElevenLabsTtsInput,
+  validateSingleTtsInput,
+} from '../utils/voiceLogic';
 import { AudioPlayerBar } from './AudioPlayerBar';
 import { VoiceAvatar } from './VoiceAvatar';
 
@@ -34,6 +44,16 @@ interface StudioViewProps {
   onChangeOverrides: (next: ProsodyOverrides) => void;
   onClipGenerated: (clip: GeneratedClip) => void;
   onOpenCloningTab: () => void;
+  engine: TtsEngine;
+  onChangeEngine: (next: TtsEngine) => void;
+  elevenLabsPresets: ElevenLabsVoicePreset[];
+  activeElevenLabsSlot: 1 | 2 | 3;
+  onSelectElevenLabsSlot: (slot: 1 | 2 | 3) => void;
+  elevenLabsSettings: ElevenLabsVoiceSettings;
+  onChangeElevenLabsSettings: (next: ElevenLabsVoiceSettings) => void;
+  elevenlabsConfigured: boolean;
+  onSelectIntention: (id: VoiceIntentionId) => void;
+  onOpenPromptsTab: () => void;
 }
 
 export function StudioView({
@@ -46,6 +66,16 @@ export function StudioView({
   onChangeOverrides,
   onClipGenerated,
   onOpenCloningTab,
+  engine,
+  onChangeEngine,
+  elevenLabsPresets,
+  activeElevenLabsSlot,
+  onSelectElevenLabsSlot,
+  elevenLabsSettings,
+  onChangeElevenLabsSettings,
+  elevenlabsConfigured,
+  onSelectIntention,
+  onOpenPromptsTab,
 }: StudioViewProps) {
   const [voiceFilter, setVoiceFilter] = useState<'all' | 'base_ar' | 'cloned_test'>('all');
   const [mode, setMode] = useState<'single' | 'dialogue'>('single');
@@ -70,6 +100,9 @@ export function StudioView({
   const [latestClip, setLatestClip] = useState<GeneratedClip | null>(null);
 
   const selectedVoice = voices.find((v) => v.id === selectedVoiceId) ?? voices[0];
+  const activePreset =
+    elevenLabsPresets.find((p) => p.slot === activeElevenLabsSlot) ?? elevenLabsPresets[0];
+  const activeIntention = getIntentionById(overrides.intentionId);
   const filteredVoices = voices.filter((v) =>
     voiceFilter === 'all' ? true : v.category === voiceFilter
   );
@@ -123,6 +156,43 @@ export function StudioView({
 
   async function handleGenerateAudio() {
     setErrorMsg(null);
+
+    if (engine === 'elevenlabs') {
+      const check = validateElevenLabsTtsInput(scriptText, activePreset?.voiceId ?? '');
+      if (!check.valid) {
+        setErrorMsg(check.error ?? 'Revisá el Preset y el texto antes de sintetizar.');
+        return;
+      }
+
+      setIsGenerating(true);
+      try {
+        const res = await fetch('/api/tts/elevenlabs', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            voiceId: activePreset.voiceId,
+            voiceLabel: activePreset.label,
+            text: scriptText,
+            title: clipTitle || `${activePreset.label}`,
+            modelId: activePreset.modelId,
+            voiceSettings: elevenLabsSettings,
+          }),
+        });
+        const data = (await res.json()) as { clip?: GeneratedClip; error?: string };
+        if (!res.ok || !data.clip) {
+          throw new Error(data.error || 'No se pudo sintetizar el audio con ElevenLabs.');
+        }
+        setLatestClip(data.clip);
+        onClipGenerated(data.clip);
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : 'Error al generar el audio con ElevenLabs.'
+        );
+      } finally {
+        setIsGenerating(false);
+      }
+      return;
+    }
 
     if (mode === 'single') {
       const check = validateSingleTtsInput(scriptText, selectedVoice?.id ?? '');
@@ -316,41 +386,133 @@ export function StudioView({
                 Generador de Locución y Simulación
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                Motor activo: gemini-3.8-flash-tts · Perfil: {selectedVoice?.name}
+                {engine === 'elevenlabs'
+                  ? `Motor activo: ElevenLabs (${activePreset?.modelId}) · ${activePreset?.label}`
+                  : `Motor activo: gemini-3.8-flash-tts · Perfil: ${selectedVoice?.name}`}
               </p>
             </div>
 
-            <div
-              className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg self-start"
-              role="group"
-              aria-label="Modo de síntesis"
-            >
-              <button
-                type="button"
-                onClick={() => setMode('single')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                  mode === 'single'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                }`}
+            <div className="flex flex-wrap items-center gap-2 self-start">
+              <div
+                className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg"
+                role="group"
+                aria-label="Motor de síntesis"
               >
-                <Volume2 className="w-3.5 h-3.5" />
-                <span>Locución IVR</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setMode('dialogue')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                  mode === 'dialogue'
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                }`}
-              >
-                <MessageSquare className="w-3.5 h-3.5" />
-                <span>Llamada Dual</span>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeEngine('gemini')}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    engine === 'gemini'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                  }`}
+                >
+                  Gemini AR
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onChangeEngine('elevenlabs');
+                    setMode('single');
+                  }}
+                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    engine === 'elevenlabs'
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                  }`}
+                >
+                  ElevenLabs
+                </button>
+              </div>
+
+              {engine === 'gemini' && (
+                <div
+                  className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg"
+                  role="group"
+                  aria-label="Modo de síntesis"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setMode('single')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                      mode === 'single'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    <Volume2 className="w-3.5 h-3.5" />
+                    <span>Locución IVR</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode('dialogue')}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                      mode === 'dialogue'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                    }`}
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    <span>Llamada Dual</span>
+                  </button>
+                </div>
+              )}
             </div>
           </div>
+
+          {engine === 'elevenlabs' && (
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  Presets Guardados de ID de Voz (ElevenLabs)
+                </span>
+                <button
+                  type="button"
+                  onClick={onOpenPromptsTab}
+                  className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                >
+                  Editar IDs de Presets
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {elevenLabsPresets.map((preset) => {
+                  const active = preset.slot === activeElevenLabsSlot;
+                  return (
+                    <button
+                      key={preset.slot}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => {
+                        onSelectElevenLabsSlot(preset.slot);
+                        setErrorMsg(null);
+                      }}
+                      className={`text-left p-2.5 rounded-lg border transition-colors ${
+                        active
+                          ? 'border-blue-600 dark:border-blue-500 bg-white dark:bg-slate-900 shadow-xs'
+                          : 'border-slate-200 dark:border-slate-800 bg-white/60 dark:bg-slate-900/50 hover:border-slate-300 dark:hover:border-slate-700'
+                      }`}
+                    >
+                      <span className="block text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {preset.label}
+                      </span>
+                      <span className="block font-mono text-xs text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                        {preset.voiceId}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {!elevenlabsConfigured && (
+                <p className="text-xs text-amber-800 dark:text-amber-300">
+                  Nota: configurá <span className="font-mono">ELEVENLABS_API_KEY</span> en tu{' '}
+                  <span className="font-mono">.env</span> o en Environment de Render para habilitar
+                  la síntesis MP3 en vivo.
+                </p>
+              )}
+            </div>
+          )}
 
           {/* Templates + Clip Title */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -392,7 +554,7 @@ export function StudioView({
             </div>
           </div>
 
-          {mode === 'single' ? (
+          {mode === 'single' || engine === 'elevenlabs' ? (
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label htmlFor="script-textarea" className="text-xs font-medium text-slate-700 dark:text-slate-300">
@@ -549,7 +711,9 @@ export function StudioView({
 
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Salida: WAV PCM 24kHz · Acento {selectedVoice?.region}
+              {engine === 'elevenlabs'
+                ? `Salida: MP3 44.1kHz · ElevenLabs (${activePreset?.modelId})`
+                : `Salida: WAV PCM 24kHz · Acento ${selectedVoice?.region}`}
             </p>
             <button
               type="button"
@@ -565,131 +729,265 @@ export function StudioView({
               ) : (
                 <>
                   <RefreshCw className="w-4 h-4" />
-                  <span>{mode === 'single' ? 'Generar Audio' : 'Simular Llamada'}</span>
+                  <span>
+                    {engine === 'elevenlabs'
+                      ? 'Generar con ElevenLabs'
+                      : mode === 'single'
+                        ? 'Generar Audio'
+                        : 'Simular Llamada'}
+                  </span>
                 </>
               )}
             </button>
           </div>
         </section>
 
-        {/* Right 4 cols: Acoustic & Prosody Calibration */}
+        {/* Right 4 cols: Acoustic & Intention Calibration */}
         <aside
           aria-labelledby="calibration-heading"
           className="lg:col-span-4 bg-white dark:bg-slate-900 rounded-xl border border-slate-200 dark:border-slate-800 p-5 space-y-5"
         >
           <div className="border-b border-slate-100 dark:border-slate-800 pb-3">
             <h2 id="calibration-heading" className="text-base font-semibold text-slate-900 dark:text-slate-100">
-              Calibración Acústica
+              Calibración e Intencionalidad
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Ajustá el estilo telefónico para pruebas de calidad.
+              Ajustá la intención comunicativa y el perfil acústico.
             </p>
           </div>
 
           <div className="space-y-4">
             <div>
-              <span className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Ritmo de Habla
-              </span>
-              <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
-                {(
-                  [
-                    { id: 'pausado', label: 'Pausado' },
-                    { id: 'natural', label: 'Natural' },
-                    { id: 'agil', label: 'Ágil' },
-                  ] as Array<{ id: PacePreset; label: string }>
-                ).map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => onChangeOverrides({ ...overrides, pace: item.id })}
-                    className={`py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                      overrides.pace === item.id
-                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <span className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Calidez y Trato
-              </span>
-              <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
-                {(
-                  [
-                    { id: 'formal', label: 'Formal' },
-                    { id: 'equilibrada', label: 'Equilibrada' },
-                    { id: 'calida', label: 'Cálida' },
-                  ] as Array<{ id: WarmthPreset; label: string }>
-                ).map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => onChangeOverrides({ ...overrides, warmth: item.id })}
-                    className={`py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
-                      overrides.warmth === item.id
-                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
-                        : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div>
-              <label htmlFor="env-select" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Entorno de Micrófono
+              <label
+                htmlFor="intention-select"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5"
+              >
+                Tipo de Intencionalidad de Voz
               </label>
               <select
-                id="env-select"
-                value={overrides.environment}
-                onChange={(e) =>
-                  onChangeOverrides({
-                    ...overrides,
-                    environment: e.target.value as AcousticEnv,
-                  })
-                }
+                id="intention-select"
+                value={overrides.intentionId ?? 'atencion_empatica'}
+                onChange={(e) => onSelectIntention(e.target.value as VoiceIntentionId)}
                 className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-600 focus:outline-none"
               >
-                <option value="estudio">Estudio limpio (HD)</option>
-                <option value="telefonia_sip">Headset Call Center (VoIP/SIP)</option>
-                <option value="oficina">Cabina de atención natural</option>
+                {VOICE_INTENTIONS.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.label} ({item.badge})
+                  </option>
+                ))}
               </select>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                {activeIntention.description}
+              </p>
             </div>
 
-            <div>
-              <label htmlFor="custom-dir" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                Indicación Adicional (Opcional)
-              </label>
-              <input
-                id="custom-dir"
-                type="text"
-                value={overrides.customDirection ?? ''}
-                onChange={(e) =>
-                  onChangeOverrides({ ...overrides, customDirection: e.target.value })
-                }
-                placeholder="Ej: Enfatizar los números con claridad"
-                className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-blue-600 focus:outline-none"
-              />
-            </div>
+            {engine === 'gemini' ? (
+              <>
+                <div>
+                  <span className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                    Ritmo de Habla
+                  </span>
+                  <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                    {(
+                      [
+                        { id: 'pausado', label: 'Pausado' },
+                        { id: 'natural', label: 'Natural' },
+                        { id: 'agil', label: 'Ágil' },
+                      ] as Array<{ id: PacePreset; label: string }>
+                    ).map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => onChangeOverrides({ ...overrides, pace: item.id })}
+                        className={`py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                          overrides.pace === item.id
+                            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
-            {selectedVoice && (
-              <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-1.5">
-                <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                  Directiva Base del Perfil
-                </p>
-                <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-                  {selectedVoice.stylePrompt}
-                </p>
+                <div>
+                  <span className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                    Calidez y Trato
+                  </span>
+                  <div className="grid grid-cols-3 gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg">
+                    {(
+                      [
+                        { id: 'formal', label: 'Formal' },
+                        { id: 'equilibrada', label: 'Equilibrada' },
+                        { id: 'calida', label: 'Cálida' },
+                      ] as Array<{ id: WarmthPreset; label: string }>
+                    ).map((item) => (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => onChangeOverrides({ ...overrides, warmth: item.id })}
+                        className={`py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap ${
+                          overrides.warmth === item.id
+                            ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
+                            : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="env-select" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                    Entorno de Micrófono
+                  </label>
+                  <select
+                    id="env-select"
+                    value={overrides.environment}
+                    onChange={(e) =>
+                      onChangeOverrides({
+                        ...overrides,
+                        environment: e.target.value as AcousticEnv,
+                      })
+                    }
+                    className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-600 focus:outline-none"
+                  >
+                    <option value="estudio">Estudio limpio (HD)</option>
+                    <option value="telefonia_sip">Headset Call Center (VoIP/SIP)</option>
+                    <option value="oficina">Cabina de atención natural</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label htmlFor="custom-dir" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                    Indicación Adicional (Opcional)
+                  </label>
+                  <input
+                    id="custom-dir"
+                    type="text"
+                    value={overrides.customDirection ?? ''}
+                    onChange={(e) =>
+                      onChangeOverrides({ ...overrides, customDirection: e.target.value })
+                    }
+                    placeholder="Ej: Enfatizar los números con claridad"
+                    className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-blue-600 focus:outline-none"
+                  />
+                </div>
+              </>
+            ) : (
+              <div className="space-y-3.5">
+                <div>
+                  <div className="flex justify-between text-xs mb-1">
+                    <span className="font-medium text-slate-700 dark:text-slate-300">
+                      Estabilidad (Stability)
+                    </span>
+                    <span className="font-mono text-slate-500 dark:text-slate-400">
+                      {elevenLabsSettings.stability.toFixed(2)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={elevenLabsSettings.stability}
+                    onChange={(e) =>
+                      onChangeElevenLabsSettings({
+                        ...elevenLabsSettings,
+                        stability: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-blue-600 cursor-pointer"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-xs mb-1">
+                    <span className="font-medium text-slate-700 dark:text-slate-300">
+                      Similitud (Similarity Boost)
+                    </span>
+                    <span className="font-mono text-slate-500 dark:text-slate-400">
+                      {elevenLabsSettings.similarityBoost.toFixed(2)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={elevenLabsSettings.similarityBoost}
+                    onChange={(e) =>
+                      onChangeElevenLabsSettings({
+                        ...elevenLabsSettings,
+                        similarityBoost: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-blue-600 cursor-pointer"
+                  />
+                </div>
+
+                <div>
+                  <div className="flex justify-between text-xs mb-1">
+                    <span className="font-medium text-slate-700 dark:text-slate-300">
+                      Expresividad (Style)
+                    </span>
+                    <span className="font-mono text-slate-500 dark:text-slate-400">
+                      {elevenLabsSettings.style.toFixed(2)}
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={elevenLabsSettings.style}
+                    onChange={(e) =>
+                      onChangeElevenLabsSettings({
+                        ...elevenLabsSettings,
+                        style: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-blue-600 cursor-pointer"
+                  />
+                </div>
+
+                <label className="inline-flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={elevenLabsSettings.useSpeakerBoost}
+                    onChange={(e) =>
+                      onChangeElevenLabsSettings({
+                        ...elevenLabsSettings,
+                        useSpeakerBoost: e.target.checked,
+                      })
+                    }
+                    className="rounded border-slate-300 dark:border-slate-600 text-blue-600"
+                  />
+                  <span>Activar Speaker Boost (claridad vocal)</span>
+                </label>
               </div>
             )}
+
+            <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                  {overrides.configuredPrompt ? 'Prompt Configurado Activo' : 'Directiva Base del Perfil'}
+                </p>
+                <button
+                  type="button"
+                  onClick={onOpenPromptsTab}
+                  className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                >
+                  <SlidersHorizontal className="w-3 h-3" />
+                  <span>Configurar</span>
+                </button>
+              </div>
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed line-clamp-4">
+                {overrides.configuredPrompt || selectedVoice?.stylePrompt}
+              </p>
+            </div>
           </div>
         </aside>
       </div>

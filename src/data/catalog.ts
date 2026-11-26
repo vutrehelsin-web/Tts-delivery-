@@ -1,4 +1,10 @@
-import type { CallScriptTemplate, VoiceProfile } from '../types/voice';
+import type {
+  CallScriptTemplate,
+  ElevenLabsVoicePreset,
+  PromptConfiguratorState,
+  VoiceIntentionOption,
+  VoiceProfile,
+} from '../types/voice';
 
 export const BASE_ARGENTINE_VOICES: VoiceProfile[] = [
   {
@@ -188,3 +194,206 @@ export const BATCH_QA_PHRASES = [
     text: 'Tu número de gestión es el cuatro ocho nueve dos. ¿Te puedo ayudar con algo más antes de finalizar la llamada? Que tengas un excelente día.',
   },
 ];
+
+export const VOICE_INTENTIONS: VoiceIntentionOption[] = [
+  {
+    id: 'atencion_empatica',
+    label: 'Contención y Empatía',
+    badge: 'Retención',
+    description: 'Calma tensiones en reclamos, baja la fricción y transmite cercanía genuina.',
+    promptFragment:
+      'Empathetic de-escalation intention: soothing, attentive vocal warmth that validates the customer calmly without sounding scripted.',
+    recommendedPace: 'pausado',
+    recommendedWarmth: 'calida',
+    elevenLabsDefaults: {
+      stability: 0.58,
+      similarityBoost: 0.78,
+      style: 0.35,
+      useSpeakerBoost: true,
+    },
+  },
+  {
+    id: 'cobranza_firme',
+    label: 'Cobranza y Acuerdos',
+    badge: 'Gestión Mora',
+    description: 'Firmeza cordial y segura para negociar cuotas, fechas de pago y montos.',
+    promptFragment:
+      'Polite assertive collection intention: composed, respectful authority with crisp articulation on amounts and payment dates.',
+    recommendedPace: 'natural',
+    recommendedWarmth: 'formal',
+    elevenLabsDefaults: {
+      stability: 0.72,
+      similarityBoost: 0.8,
+      style: 0.2,
+      useSpeakerBoost: true,
+    },
+  },
+  {
+    id: 'venta_consultiva',
+    label: 'Venta Consultiva',
+    badge: 'Comercial',
+    description: 'Sonrisa audible, dinamismo natural y persuasión amable para ofrecer planes.',
+    promptFragment:
+      'Consultative sales intention: upbeat audible smile, inviting inflection, persuasive yet authentic conversational rhythm.',
+    recommendedPace: 'agil',
+    recommendedWarmth: 'calida',
+    elevenLabsDefaults: {
+      stability: 0.45,
+      similarityBoost: 0.75,
+      style: 0.55,
+      useSpeakerBoost: true,
+    },
+  },
+  {
+    id: 'soporte_guiado',
+    label: 'Soporte Paso a Paso',
+    badge: 'Mesa Técnica',
+    description: 'Pausas claras al dictar instrucciones, dígitos, códigos o reinicios.',
+    promptFragment:
+      'Structured technical support intention: patient instructional pacing, deliberate micro-pauses before codes, digits, and action steps.',
+    recommendedPace: 'pausado',
+    recommendedWarmth: 'equilibrada',
+    elevenLabsDefaults: {
+      stability: 0.68,
+      similarityBoost: 0.82,
+      style: 0.18,
+      useSpeakerBoost: true,
+    },
+  },
+  {
+    id: 'ivr_institucional',
+    label: 'IVR / Locución Neutra',
+    badge: 'Automático',
+    description: 'Cadencia estable e institucional para menús telefónicos y validación de DNI.',
+    promptFragment:
+      'Institutional IVR announcer intention: consistent level cadence, neutral clarity on menu digits and legal disclosures.',
+    recommendedPace: 'natural',
+    recommendedWarmth: 'formal',
+    elevenLabsDefaults: {
+      stability: 0.82,
+      similarityBoost: 0.8,
+      style: 0.1,
+      useSpeakerBoost: true,
+    },
+  },
+  {
+    id: 'urgencia_resolutiva',
+    label: 'Resolución Ágil',
+    badge: 'Prioridad',
+    description: 'Transmite eficiencia inmediata y seguridad en gestiones urgentes o fraudes.',
+    promptFragment:
+      'Decisive high-priority resolution intention: focused, reassuring confidence that conveys immediate action without rushing intelligibility.',
+    recommendedPace: 'agil',
+    recommendedWarmth: 'equilibrada',
+    elevenLabsDefaults: {
+      stability: 0.62,
+      similarityBoost: 0.78,
+      style: 0.3,
+      useSpeakerBoost: true,
+    },
+  },
+];
+
+export const DEFAULT_ELEVENLABS_PRESETS: ElevenLabsVoicePreset[] = [
+  {
+    slot: 1,
+    label: 'Valeria · ElevenLabs',
+    voiceId: '9oPKasc15pfAbMr7N6Gs',
+    modelId: 'eleven_multilingual_v2',
+    notes: 'Preset 1 · Voz Valeria configurada para atención y contención en ElevenLabs.',
+    updatedAt: '2026-11-26T00:00:00.000Z',
+  },
+  {
+    slot: 2,
+    label: 'Barbie · ElevenLabs',
+    voiceId: 'mPteaOsPT4FrQ0lJIVEm',
+    modelId: 'eleven_multilingual_v2',
+    notes: 'Preset 2 · Voz Barbie configurada para gestión comercial, cobranzas o IVR.',
+    updatedAt: '2026-11-26T00:00:00.000Z',
+  },
+  {
+    slot: 3,
+    label: 'Navy · ElevenLabs',
+    voiceId: '6IZ0Ae2RE8wd443OMsV2',
+    modelId: 'eleven_flash_v2_5',
+    notes: 'Preset 3 · Voz Navy configurada para respuestas ágiles y baja latencia.',
+    updatedAt: '2026-11-26T00:00:00.000Z',
+  },
+];
+
+export const PROMPT_NEED_SCENARIOS: Array<{
+  id: string;
+  label: string;
+  defaultGoal: string;
+  defaultAudience: string;
+}> = [
+  {
+    id: 'reclamo_facturacion',
+    label: 'Reclamo y Desescalamiento',
+    defaultGoal: 'Contener al cliente ante un cargo inesperado, validar DNI y confirmar reintegro sin fricción.',
+    defaultAudience: 'Cliente molesto o ansioso que llama por segunda vez',
+  },
+  {
+    id: 'cobranza_preventiva',
+    label: 'Cobranza y Acuerdos de Pago',
+    defaultGoal: 'Informar saldo vencido con respeto y cerrar compromiso de pago en cuotas desde la app.',
+    defaultAudience: 'Titular de cuenta con mora temprana (5 a 20 días)',
+  },
+  {
+    id: 'venta_upsell',
+    label: 'Venta Consultiva / Retención',
+    defaultGoal: 'Presentar bonificación comercial o mejora de plan destacando ahorro mensual concreto.',
+    defaultAudience: 'Cliente actual evaluando cambiar o dar de baja su servicio',
+  },
+  {
+    id: 'soporte_tecnico',
+    label: 'Mesa de Ayuda y Validación',
+    defaultGoal: 'Guiar reinicio de equipo o validación de cuenta paso a paso confirmando cada paso.',
+    defaultAudience: 'Usuario no técnico que necesita instrucciones simples y pausadas',
+  },
+  {
+    id: 'ivr_menu',
+    label: 'IVR y Derivación Automática',
+    defaultGoal: 'Dar bienvenida institucional, solicitar DNI y orientar opciones numéricas con máxima claridad.',
+    defaultAudience: 'Llamante entrante desde telefonía móvil o línea fija SIP',
+  },
+  {
+    id: 'personalizado',
+    label: 'Necesidad Personalizada',
+    defaultGoal: '',
+    defaultAudience: '',
+  },
+];
+
+export const PROMPT_SPEECH_RULES: Array<{ id: string; label: string; directive: string }> = [
+  {
+    id: 'voseo_ar',
+    label: 'Usar voseo argentino natural',
+    directive: 'Use authentic Argentine voseo (vos, decime, quedate tranquilo) without slang.',
+  },
+  {
+    id: 'digitos_claros',
+    label: 'Pausar al dictar DNI, montos y códigos',
+    directive: 'Articulate numbers, DNI digits, prices, and confirmation codes with slight deliberate pauses.',
+  },
+  {
+    id: 'cero_tecnicismos',
+    label: 'Lenguaje claro sin tecnicismos',
+    directive: 'Keep phrasing simple, everyday, and free of corporate jargon.',
+  },
+  {
+    id: 'cierre_gestion',
+    label: 'Cerrar confirmando próximo paso',
+    directive: 'Close with reassuring certainty and clear next-step confirmation.',
+  },
+];
+
+export const DEFAULT_PROMPT_CONFIGURATOR_STATE: PromptConfiguratorState = {
+  needPreset: 'reclamo_facturacion',
+  goal: 'Contener al cliente ante un cargo inesperado, validar DNI y confirmar reintegro sin fricción.',
+  audienceProfile: 'Cliente molesto o ansioso que llama por segunda vez',
+  speechRules: ['voseo_ar', 'digitos_claros', 'cierre_gestion'],
+  extraNotes: '',
+  customPrompt: '',
+};
+

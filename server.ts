@@ -8,9 +8,17 @@ import {
   adaptScriptToRioplatense,
   analyzeCloneVoiceProfile,
   mapGeminiError,
+  refineVoicePromptWithGemini,
   synthesizeDialogueSpeech,
   synthesizeSingleSpeech,
 } from './src/server/geminiClient.ts';
+import {
+  isElevenLabsConfigured,
+  listElevenLabsAccountVoices,
+  normalizeElevenLabsModel,
+  normalizeElevenLabsSettings,
+  synthesizeElevenLabsSpeech,
+} from './src/server/elevenlabsClient.ts';
 import {
   addClonedVoice,
   findVoiceById,
@@ -26,11 +34,14 @@ import {
 } from './src/server/store.ts';
 import {
   buildStyleDirective,
+  estimateMp3DurationSec,
   estimateWavDurationSec,
+  getIntentionById,
   isValidGeminiVoice,
   sanitizeId,
   validateCloneProfileInput,
   validateDialogueInput,
+  validateElevenLabsTtsInput,
   validateSingleTtsInput,
 } from './src/utils/voiceLogic.ts';
 import type {
@@ -41,6 +52,7 @@ import type {
   GeminiVoiceName,
   PacePreset,
   ProsodyOverrides,
+  VoiceIntentionId,
   VoiceProfile,
   WarmthPreset,
 } from './src/types/voice.ts';
@@ -58,6 +70,15 @@ const ALLOWED_AUDIO_MIMES = new Set([
   'audio/x-m4a',
 ]);
 
+const ALLOWED_INTENTIONS: ReadonlySet<string> = new Set([
+  'atencion_empatica',
+  'cobranza_firme',
+  'venta_consultiva',
+  'soporte_guiado',
+  'ivr_institucional',
+  'urgencia_resolutiva',
+]);
+
 function normalizeOverrides(raw: unknown): ProsodyOverrides {
   const obj = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {};
   const pace: PacePreset =
@@ -70,7 +91,15 @@ function normalizeOverrides(raw: unknown): ProsodyOverrides {
       : 'estudio';
   const customDirection =
     typeof obj.customDirection === 'string' ? obj.customDirection.slice(0, 300) : '';
-  return { pace, warmth, environment, customDirection };
+  const intentionId =
+    typeof obj.intentionId === 'string' && ALLOWED_INTENTIONS.has(obj.intentionId)
+      ? (obj.intentionId as VoiceIntentionId)
+      : undefined;
+  const configuredPrompt =
+    typeof obj.configuredPrompt === 'string' && obj.configuredPrompt.trim()
+      ? obj.configuredPrompt.trim().slice(0, 1200)
+      : undefined;
+  return { pace, warmth, environment, customDirection, intentionId, configuredPrompt };
 }
 
 async function startServer() {
@@ -84,6 +113,7 @@ async function startServer() {
       modelTts: 'gemini-3.8-flash-tts',
       modelText: 'gemini-4-hydrogen',
       storageBackend: isSupabaseConfigured() ? 'supabase' : 'local',
+      elevenlabsConfigured: isElevenLabsConfigured(),
     });
   });
 
@@ -273,6 +303,7 @@ async function startServer() {
       const durationSec = estimateWavDurationSec(wavBuffer.byteLength);
       const clip = await saveClipAudio(wavBuffer, {
         mode: 'single',
+        engine: 'gemini',
         voiceId: voice.id,
         voiceName: voice.name,
         title,
@@ -286,6 +317,143 @@ async function startServer() {
     } catch (err) {
       const mapped = mapGeminiError(err);
       console.error('[POST /api/tts/single]', err);
+      return res.status(mapped.status).json({ error: mapped.message, code: mapped.code });
+    }
+  });
+
+  app.get('/api/elevenlabs/voices', async (_req, res) => {
+    if (!isElevenLabsConfigured()) {
+      return res.json({ configured: false, voices: [] });
+    }
+    try {
+      const voices = await listElevenLabsAccountVoices();
+      return res.json({ configured: true, voices });
+    } catch (err) {
+      const status =
+        typeof err === 'object' && err !== null && 'statusCode' in err
+          ? Number((err as { statusCode?: unknown }).statusCode)
+          : 500;
+      const msg = err instanceof Error ? err.message : 'Error al consultar ElevenLabs.';
+      console.error('[GET /api/elevenlabs/voices]', err);
+      return res.status(status >= 400 ? status : 500).json({ configured: true, error: msg, voices: [] });
+    }
+  });
+
+  app.post('/api/tts/elevenlabs', async (req, res) => {
+    try {
+      const body = req.body as {
+        voiceId?: unknown;
+        voiceLabel?: unknown;
+        text?: unknown;
+        title?: unknown;
+        modelId?: unknown;
+        voiceSettings?: unknown;
+      };
+
+      const voiceId = typeof body.voiceId === 'string' ? body.voiceId.trim() : '';
+      const text = typeof body.text === 'string' ? body.text : '';
+      const voiceLabel =
+        typeof body.voiceLabel === 'string' && body.voiceLabel.trim()
+          ? body.voiceLabel.trim().slice(0, 80)
+          : `ElevenLabs · ${voiceId.slice(0, 10)}`;
+      const title =
+        typeof body.title === 'string' && body.title.trim()
+          ? body.title.trim().slice(0, 80)
+          : 'Locución ElevenLabs';
+
+      const validation = validateElevenLabsTtsInput(text, voiceId);
+      if (!validation.valid) {
+        return res.status(400).json({ error: validation.error });
+      }
+
+      const modelId = normalizeElevenLabsModel(body.modelId);
+      const settings = normalizeElevenLabsSettings(body.voiceSettings);
+
+      const { mp3Buffer, latencyMs } = await synthesizeElevenLabsSpeech({
+        text: text.trim(),
+        voiceId,
+        modelId,
+        settings,
+      });
+
+      const durationSec = estimateMp3DurationSec(mp3Buffer.byteLength);
+      const clip = await saveClipAudio(
+        mp3Buffer,
+        {
+          mode: 'single',
+          engine: 'elevenlabs',
+          voiceId,
+          voiceName: voiceLabel,
+          title,
+          textPreview: text.trim().slice(0, 140),
+          durationSec,
+          latencyMs,
+          model: modelId,
+        },
+        'mp3'
+      );
+
+      return res.json({ clip });
+    } catch (err) {
+      const status =
+        typeof err === 'object' && err !== null && 'statusCode' in err
+          ? Number((err as { statusCode?: unknown }).statusCode)
+          : 500;
+      const msg = err instanceof Error ? err.message : 'Error al sintetizar con ElevenLabs.';
+      console.error('[POST /api/tts/elevenlabs]', err);
+      return res.status(status >= 400 ? status : 500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/prompts/build', async (req, res) => {
+    try {
+      const body = req.body as {
+        voiceId?: unknown;
+        intentionId?: unknown;
+        needPreset?: unknown;
+        goal?: unknown;
+        audienceProfile?: unknown;
+        speechRules?: unknown;
+        extraNotes?: unknown;
+      };
+
+      const voiceId = typeof body.voiceId === 'string' ? body.voiceId : '';
+      const voice = voiceId ? await findVoiceById(voiceId) : undefined;
+      const intentionId =
+        typeof body.intentionId === 'string' && ALLOWED_INTENTIONS.has(body.intentionId)
+          ? (body.intentionId as VoiceIntentionId)
+          : 'atencion_empatica';
+      const intention = getIntentionById(intentionId);
+
+      const needPreset =
+        typeof body.needPreset === 'string' && body.needPreset.trim()
+          ? body.needPreset.trim().slice(0, 80)
+          : 'Atención general';
+      const goal = typeof body.goal === 'string' ? body.goal.trim().slice(0, 500) : '';
+      const audienceProfile =
+        typeof body.audienceProfile === 'string' ? body.audienceProfile.trim().slice(0, 250) : '';
+      const speechRules = Array.isArray(body.speechRules)
+        ? body.speechRules.filter((r): r is string => typeof r === 'string').slice(0, 10)
+        : [];
+      const extraNotes =
+        typeof body.extraNotes === 'string' ? body.extraNotes.trim().slice(0, 400) : '';
+
+      const result = await refineVoicePromptWithGemini({
+        voiceName: voice?.name ?? 'Agente Femenina Argentina',
+        region: voice?.region ?? 'Buenos Aires (Rioplatense)',
+        department: voice?.department ?? 'Atención al Cliente',
+        intentionLabel: intention.label,
+        needPreset,
+        goal,
+        audienceProfile,
+        speechRules,
+        extraNotes,
+      });
+
+      return res.json(result);
+    } catch (err) {
+      const mapped = mapGeminiError(err);
+      console.error('[POST /api/prompts/build]', err);
       return res.status(mapped.status).json({ error: mapped.message, code: mapped.code });
     }
   });
@@ -450,13 +618,13 @@ async function startServer() {
 
   app.get('/api/clips/:filename', async (req, res) => {
     try {
-      const buffer = await readClipAudio(req.params.filename);
-      if (!buffer) {
+      const clipAudio = await readClipAudio(req.params.filename);
+      if (!clipAudio) {
         return res.status(404).json({ error: 'Clip de audio no encontrado.' });
       }
-      res.setHeader('Content-Type', 'audio/wav');
-      res.setHeader('Content-Length', String(buffer.byteLength));
-      return res.send(buffer);
+      res.setHeader('Content-Type', clipAudio.contentType);
+      res.setHeader('Content-Length', String(clipAudio.buffer.byteLength));
+      return res.send(clipAudio.buffer);
     } catch (err) {
       console.error('[GET /api/clips/:filename]', err);
       return res.status(500).json({ error: 'Error al leer el clip de audio.' });

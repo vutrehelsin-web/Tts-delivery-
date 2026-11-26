@@ -146,9 +146,13 @@ function mapClonedRow(row: ClonedVoiceRow): VoiceProfile {
 
 function mapClipRow(row: GeneratedClipRow): GeneratedClip {
   const filename = path.basename(row.storage_path);
+  const audioFormat = filename.endsWith('.mp3') ? 'mp3' : 'wav';
+  const engine = row.model.startsWith('eleven_') ? 'elevenlabs' : 'gemini';
   return {
     id: row.id,
     mode: (row.mode === 'dialogue' || row.mode === 'qa_batch' ? row.mode : 'single') as GeneratedClip['mode'],
+    engine,
+    audioFormat,
     voiceId: row.voice_id,
     voiceName: row.voice_name,
     title: row.title,
@@ -174,8 +178,9 @@ export async function listAllVoices(): Promise<VoiceProfile[]> {
     .order('created_at', { ascending: false });
 
   if (error) {
-    console.error('[Supabase listAllVoices]', error);
-    throw new Error('No se pudieron consultar los perfiles de voz en Supabase.');
+    console.warn('[Supabase listAllVoices] Fallback a almacenamiento local:', error.message);
+    const store = readLocalStore();
+    return [...BASE_ARGENTINE_VOICES, ...store.clonedVoices];
   }
 
   const cloned = (data as ClonedVoiceRow[]).map(mapClonedRow);
@@ -344,21 +349,24 @@ export async function readSampleAudio(
 }
 
 export async function saveClipAudio(
-  wavBuffer: Buffer,
-  meta: Omit<GeneratedClip, 'id' | 'audioUrl' | 'createdAt'>
+  audioBuffer: Buffer,
+  meta: Omit<GeneratedClip, 'id' | 'audioUrl' | 'createdAt'>,
+  format: 'wav' | 'mp3' = 'wav'
 ): Promise<GeneratedClip> {
   const id = `clip-${crypto.randomUUID()}`;
-  const filename = `${id}.wav`;
+  const filename = `${id}.${format}`;
+  const contentType = format === 'mp3' ? 'audio/mpeg' : 'audio/wav';
   const createdAt = new Date().toISOString();
 
   if (!isSupabaseConfigured()) {
     ensureDirectories();
     const fullPath = resolveInside(CLIPS_DIR, filename);
-    fs.writeFileSync(fullPath, wavBuffer);
+    fs.writeFileSync(fullPath, audioBuffer);
 
     const clip: GeneratedClip = {
       id,
       ...meta,
+      audioFormat: format,
       audioUrl: `/api/clips/${filename}`,
       createdAt,
     };
@@ -373,14 +381,14 @@ export async function saveClipAudio(
   const storagePath = `clips/${filename}`;
   const { error: uploadErr } = await sb.storage
     .from(getStorageBucket())
-    .upload(storagePath, wavBuffer, {
-      contentType: 'audio/wav',
+    .upload(storagePath, audioBuffer, {
+      contentType,
       upsert: true,
     });
 
   if (uploadErr) {
     console.error('[Supabase saveClipAudio upload]', uploadErr);
-    throw new Error('No se pudo almacenar el clip WAV en Supabase Storage.');
+    throw new Error('No se pudo almacenar el clip de audio en Supabase Storage.');
   }
 
   const { error: dbErr } = await sb.from('generated_clips').insert({
@@ -405,6 +413,7 @@ export async function saveClipAudio(
   return {
     id,
     ...meta,
+    audioFormat: format,
     audioUrl: `/api/clips/${filename}`,
     createdAt,
   };
@@ -423,21 +432,25 @@ export async function listClips(): Promise<GeneratedClip[]> {
     .limit(40);
 
   if (error) {
-    console.error('[Supabase listClips]', error);
-    throw new Error('No se pudo cargar el historial de clips desde Supabase.');
+    console.warn('[Supabase listClips] Fallback a almacenamiento local:', error.message);
+    return readLocalStore().clips;
   }
 
   return (data as GeneratedClipRow[]).map(mapClipRow);
 }
 
-export async function readClipAudio(filename: string): Promise<Buffer | null> {
-  if (!/^[a-zA-Z0-9_-]+\.wav$/.test(filename)) {
+export async function readClipAudio(
+  filename: string
+): Promise<{ buffer: Buffer; contentType: string } | null> {
+  if (!/^[a-zA-Z0-9_-]+\.(wav|mp3)$/.test(filename)) {
     return null;
   }
+  const contentType = filename.endsWith('.mp3') ? 'audio/mpeg' : 'audio/wav';
 
   if (!isSupabaseConfigured()) {
     const fullPath = resolveInside(CLIPS_DIR, filename);
-    return fs.existsSync(fullPath) ? fs.readFileSync(fullPath) : null;
+    if (!fs.existsSync(fullPath)) return null;
+    return { buffer: fs.readFileSync(fullPath), contentType };
   }
 
   const sb = getSupabase();
@@ -447,7 +460,7 @@ export async function readClipAudio(filename: string): Promise<Buffer | null> {
 
   if (error || !data) return null;
   const arr = await data.arrayBuffer();
-  return Buffer.from(arr);
+  return { buffer: Buffer.from(arr), contentType };
 }
 
 export async function removeClip(id: string): Promise<boolean> {
@@ -458,13 +471,15 @@ export async function removeClip(id: string): Promise<boolean> {
     const exists = store.clips.some((c) => c.id === safe);
     if (!exists) return false;
 
-    try {
-      const clipPath = resolveInside(CLIPS_DIR, `${safe}.wav`);
-      if (fs.existsSync(clipPath)) {
-        fs.unlinkSync(clipPath);
+    for (const ext of ['wav', 'mp3'] as const) {
+      try {
+        const clipPath = resolveInside(CLIPS_DIR, `${safe}.${ext}`);
+        if (fs.existsSync(clipPath)) {
+          fs.unlinkSync(clipPath);
+        }
+      } catch {
+        // Ignore cleanup errors
       }
-    } catch {
-      // Ignore cleanup errors
     }
 
     store.clips = store.clips.filter((c) => c.id !== safe);
