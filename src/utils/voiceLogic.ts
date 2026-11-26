@@ -1,4 +1,4 @@
-import { PROMPT_SPEECH_RULES, VOICE_INTENTIONS } from '../data/catalog.ts';
+import { DEFAULT_ELEVENLABS_PRESETS, PROMPT_SPEECH_RULES, VOICE_INTENTIONS } from '../data/catalog.ts';
 import type {
   AcousticEnv,
   ArgentineRegion,
@@ -468,4 +468,143 @@ export function buildExportConfigFilename(voiceId: string, exportedAt?: string):
   const safeVoiceId = sanitizeId(voiceId) || 'voice';
   const datePart = (exportedAt || new Date().toISOString()).slice(0, 10).replace(/[^0-9-]/g, '');
   return `vozsur-config-${safeVoiceId}-${datePart}.json`;
+}
+
+export type ResolvedSillyTavernTarget =
+  | {
+      engine: 'elevenlabs';
+      voiceId: string;
+      modelId: ElevenLabsModelId;
+      label: string;
+    }
+  | {
+      engine: 'gemini';
+      voiceId: string;
+    };
+
+const GEMINI_SHORT_ALIASES: Record<string, string> = {
+  valentina: 'valentina-ar',
+  'valentina-ar': 'valentina-ar',
+  camila: 'camila-ar',
+  'camila-ar': 'camila-ar',
+  lucia: 'lucia-cba',
+  'lucia-cba': 'lucia-cba',
+  sofia: 'sofia-ros',
+  'sofia-ros': 'sofia-ros',
+  julieta: 'julieta-misiones',
+  'julieta-misiones': 'julieta-misiones',
+  agustina: 'clone-qa-palermo',
+  'clone-qa-palermo': 'clone-qa-palermo',
+  micaela: 'clone-qa-ivr',
+  'clone-qa-ivr': 'clone-qa-ivr',
+};
+
+const OPENAI_BUILTIN_VOICES: ReadonlySet<string> = new Set([
+  'alloy',
+  'ash',
+  'ballad',
+  'coral',
+  'echo',
+  'fable',
+  'nova',
+  'onyx',
+  'sage',
+  'shimmer',
+  'verse',
+]);
+
+export function resolveSillyTavernVoice(
+  voiceParam?: string,
+  modelParam?: string
+): ResolvedSillyTavernTarget {
+  const v = (voiceParam ?? '').trim();
+  const vLower = v.toLowerCase();
+  const mLower = (modelParam ?? '').trim().toLowerCase();
+
+  const resolvedElModel: ElevenLabsModelId =
+    mLower === 'eleven_flash_v2_5'
+      ? 'eleven_flash_v2_5'
+      : mLower === 'eleven_turbo_v2_5'
+        ? 'eleven_turbo_v2_5'
+        : 'eleven_multilingual_v2';
+
+  const slot1 = DEFAULT_ELEVENLABS_PRESETS[0];
+  const slot2 = DEFAULT_ELEVENLABS_PRESETS[1];
+  const slot3 = DEFAULT_ELEVENLABS_PRESETS[2];
+
+  if (vLower === 'valeria' || vLower === 'preset-1' || vLower === 'preset1' || v === slot1.voiceId) {
+    return {
+      engine: 'elevenlabs',
+      voiceId: slot1.voiceId,
+      modelId: mLower.startsWith('eleven_') ? resolvedElModel : slot1.modelId,
+      label: slot1.label,
+    };
+  }
+  if (vLower === 'barbie' || vLower === 'preset-2' || vLower === 'preset2' || v === slot2.voiceId) {
+    return {
+      engine: 'elevenlabs',
+      voiceId: slot2.voiceId,
+      modelId: mLower.startsWith('eleven_') ? resolvedElModel : slot2.modelId,
+      label: slot2.label,
+    };
+  }
+  if (vLower === 'navy' || vLower === 'preset-3' || vLower === 'preset3' || v === slot3.voiceId) {
+    return {
+      engine: 'elevenlabs',
+      voiceId: slot3.voiceId,
+      modelId: mLower.startsWith('eleven_') ? resolvedElModel : slot3.modelId,
+      label: slot3.label,
+    };
+  }
+
+  if (GEMINI_SHORT_ALIASES[vLower]) {
+    return { engine: 'gemini', voiceId: GEMINI_SHORT_ALIASES[vLower] };
+  }
+
+  if (vLower.startsWith('clone-')) {
+    return { engine: 'gemini', voiceId: sanitizeId(v) };
+  }
+
+  const wantsElevenLabs = mLower === 'elevenlabs' || mLower.startsWith('eleven_');
+  if (wantsElevenLabs) {
+    if (!v || OPENAI_BUILTIN_VOICES.has(vLower)) {
+      return {
+        engine: 'elevenlabs',
+        voiceId: slot1.voiceId,
+        modelId: resolvedElModel,
+        label: slot1.label,
+      };
+    }
+    if (isValidElevenLabsVoiceId(v)) {
+      return {
+        engine: 'elevenlabs',
+        voiceId: v,
+        modelId: resolvedElModel,
+        label: `ElevenLabs · ${v.slice(0, 10)}`,
+      };
+    }
+  }
+
+  if (v && !v.includes('-') && !OPENAI_BUILTIN_VOICES.has(vLower) && v.length >= 15 && isValidElevenLabsVoiceId(v)) {
+    return {
+      engine: 'elevenlabs',
+      voiceId: v,
+      modelId: resolvedElModel,
+      label: `ElevenLabs · ${v.slice(0, 10)}`,
+    };
+  }
+
+  return { engine: 'gemini', voiceId: 'valentina-ar' };
+}
+
+export function buildSillyTavernVoiceMap(presets: ElevenLabsVoicePreset[]): string {
+  const lines = [
+    `Valeria: ${presets[0]?.voiceId || 'valeria'}`,
+    `Barbie: ${presets[1]?.voiceId || 'barbie'}`,
+    `Navy: ${presets[2]?.voiceId || 'navy'}`,
+    'Julieta: julieta-misiones',
+    'Valentina: valentina-ar',
+    'Default: valeria',
+  ];
+  return lines.join('\n');
 }

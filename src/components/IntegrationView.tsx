@@ -39,7 +39,7 @@ export function IntegrationView({
   activePreset,
   elevenLabsSettings,
 }: IntegrationViewProps) {
-  const [tab, setTab] = useState<'curl' | 'node' | 'sip'>('curl');
+  const [tab, setTab] = useState<'curl' | 'node' | 'sip' | 'sillytavern'>('sillytavern');
   const [copied, setCopied] = useState(false);
   const [exported, setExported] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
@@ -117,7 +117,34 @@ Content-Type: application/json
 // 2. Respuesta: { "clip": { "audioUrl": "/api/clips/clip-xxx.${engine === 'elevenlabs' ? 'mp3' : 'wav'}", "durationSec": 4.2, "latencyMs": 820 } }
 // 3. Reproducir o transcodificar audio a G.711 u-law / PCM 8kHz en el canal SIP.`;
 
-  const currentSnippet = tab === 'curl' ? curlCode : tab === 'node' ? nodeCode : sipCode;
+  const sillyTavernCode = `# Configuración en SillyTavern (Celular / PC)
+# Ir a: Extensions -> TTS -> Select TTS Provider: "OpenAI" (o "OpenAI Compatible")
+
+Provider Endpoint (URL):
+${origin}/v1/audio/speech
+
+API Key (solo si definiste VOZSUR_API_TOKEN en Render/.env):
+vozsur-test
+
+Model:
+${engine === 'elevenlabs' ? activePreset.modelId : 'tts-1'}
+
+Voice Map (pegá estas líneas en el cuadro "Voice Map" de SillyTavern):
+Valeria: valeria
+Barbie: barbie
+Navy: navy
+Julieta: julieta-misiones
+Valentina: valentina-ar
+Default: ${engine === 'elevenlabs' ? 'valeria' : activeVoice?.id ?? 'valentina-ar'}`;
+
+  const currentSnippet =
+    tab === 'sillytavern'
+      ? sillyTavernCode
+      : tab === 'curl'
+        ? curlCode
+        : tab === 'node'
+          ? nodeCode
+          : sipCode;
   const stylePreview = activeVoice ? buildStyleDirective(activeVoice, overrides) : '';
   const activeIntention = getIntentionById(overrides.intentionId);
 
@@ -225,8 +252,9 @@ Content-Type: application/json
               </p>
             </div>
 
-            <div className="flex items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg self-start">
+            <div className="flex flex-wrap sm:flex-nowrap items-center gap-1 p-1 bg-slate-100 dark:bg-slate-800 rounded-lg self-start shrink-0">
               {[
+                { id: 'sillytavern', label: 'SillyTavern' },
                 { id: 'curl', label: 'cURL' },
                 { id: 'node', label: 'Node.js' },
                 { id: 'sip', label: 'SIP / Twilio' },
@@ -234,8 +262,8 @@ Content-Type: application/json
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setTab(item.id as 'curl' | 'node' | 'sip')}
-                  className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  onClick={() => setTab(item.id as 'curl' | 'node' | 'sip' | 'sillytavern')}
+                  className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
                     tab === item.id
                       ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-xs'
                       : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -297,6 +325,14 @@ Content-Type: application/json
                 </span>
                 <span className="text-slate-600 dark:text-slate-400">
                   Síntesis MP3 con Preset ElevenLabs y Voice Settings
+                </span>
+              </div>
+              <div className="p-3 flex items-center justify-between gap-3">
+                <span className="font-mono font-medium text-slate-900 dark:text-slate-100">
+                  POST /v1/audio/speech
+                </span>
+                <span className="text-slate-600 dark:text-slate-400">
+                  Endpoint OpenAI-compatible para SillyTavern (audio binario directo)
                 </span>
               </div>
               <div className="p-3 flex items-center justify-between gap-3">

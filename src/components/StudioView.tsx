@@ -97,6 +97,7 @@ export function StudioView({
   const [isAdapting, setIsAdapting] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [quotaExhausted, setQuotaExhausted] = useState(false);
   const [latestClip, setLatestClip] = useState<GeneratedClip | null>(null);
 
   const selectedVoice = voices.find((v) => v.id === selectedVoiceId) ?? voices[0];
@@ -156,6 +157,7 @@ export function StudioView({
 
   async function handleGenerateAudio() {
     setErrorMsg(null);
+    setQuotaExhausted(false);
 
     if (engine === 'elevenlabs') {
       const check = validateElevenLabsTtsInput(scriptText, activePreset?.voiceId ?? '');
@@ -233,8 +235,11 @@ export function StudioView({
         body: JSON.stringify(payload),
       });
 
-      const data = (await res.json()) as { clip?: GeneratedClip; error?: string };
+      const data = (await res.json()) as { clip?: GeneratedClip; error?: string; code?: string };
       if (!res.ok || !data.clip) {
+        if (data.code === 'RESOURCE_EXHAUSTED' || res.status === 429) {
+          setQuotaExhausted(true);
+        }
         throw new Error(data.error || 'No se pudo sintetizar el audio.');
       }
 
@@ -702,10 +707,25 @@ export function StudioView({
           {errorMsg && (
             <div
               role="alert"
-              className="flex items-start gap-2.5 p-3.5 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-sm text-red-800 dark:text-red-200"
+              className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900 text-sm text-red-800 dark:text-red-200"
             >
-              <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-red-600 dark:text-red-400" />
-              <span>{errorMsg}</span>
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 mt-0.5 shrink-0 text-red-600 dark:text-red-400" />
+                <span>{errorMsg}</span>
+              </div>
+              {quotaExhausted && engine === 'gemini' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorMsg(null);
+                    setQuotaExhausted(false);
+                    onChangeEngine('elevenlabs');
+                  }}
+                  className="px-3 py-1.5 text-xs font-semibold rounded-md bg-white dark:bg-slate-900 text-red-700 dark:text-red-200 border border-red-200 dark:border-red-800 hover:bg-red-100/70 dark:hover:bg-red-900/50 transition-colors whitespace-nowrap shrink-0"
+                >
+                  Cambiar a ElevenLabs
+                </button>
+              )}
             </div>
           )}
 

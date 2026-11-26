@@ -49,6 +49,11 @@ async function withRetry<T>(fn: () => Promise<T>, maxAttempts = 3): Promise<T> {
   throw lastErr;
 }
 
+export function isGeminiQuotaError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err);
+  return raw.includes('RESOURCE_EXHAUSTED') || raw.includes('"code":429') || raw.includes(' 429 ');
+}
+
 export function mapGeminiError(err: unknown): { status: number; code: string; message: string } {
   const raw = err instanceof Error ? err.message : String(err);
   const statusCode =
@@ -71,12 +76,12 @@ export function mapGeminiError(err: unknown): { status: number; code: string; me
         'La clave de API de Gemini no es válida o no tiene permisos. Verificala en el panel Settings > Secrets.',
     };
   }
-  if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
+  if (isGeminiQuotaError(err) || raw.includes('429')) {
     return {
       status: 429,
       code: 'RESOURCE_EXHAUSTED',
       message:
-        'Se alcanzó el límite de cuota de la API de Gemini. Intentá nuevamente en unos segundos o revisá tu plan en Settings > Secrets.',
+        'Se alcanzó el límite diario de cuota gratuita de Gemini TTS. Podés usar el motor ElevenLabs (Valeria / Barbie / Navy) o habilitar facturación en Settings > Secrets.',
     };
   }
   if (raw.includes('503') || raw.includes('UNAVAILABLE') || raw.includes('high demand')) {
@@ -103,17 +108,14 @@ export function mapGeminiError(err: unknown): { status: number; code: string; me
   };
 }
 
-export async function synthesizeSingleSpeech(params: {
-  text: string;
-  style: string;
-  voiceName: GeminiVoiceName;
-}): Promise<{ wavBuffer: Buffer; latencyMs: number }> {
-  const ai = getAiClient();
-  const startedAt = Date.now();
-
+async function generateSingleWithModel(
+  ai: GoogleGenAI,
+  model: 'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts',
+  params: { text: string; style: string; voiceName: GeminiVoiceName }
+): Promise<Buffer> {
   const response = await withRetry(() =>
     ai.models.generateContent({
-      model: 'gemini-3.8-flash-tts',
+      model,
       contents: [
         {
           role: 'user',
@@ -142,13 +144,47 @@ export async function synthesizeSingleSpeech(params: {
 
   const base64Audio = response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data;
   if (!base64Audio) {
-    throw new Error('El modelo gemini-3.8-flash-tts no devolvió datos de audio.');
+    throw new Error(`El modelo ${model} no devolvió datos de audio.`);
   }
+  return Buffer.from(base64Audio, 'base64');
+}
 
-  return {
-    wavBuffer: Buffer.from(base64Audio, 'base64'),
-    latencyMs: Date.now() - startedAt,
-  };
+export async function synthesizeSingleSpeech(params: {
+  text: string;
+  style: string;
+  voiceName: GeminiVoiceName;
+  preferLite?: boolean;
+}): Promise<{ wavBuffer: Buffer; latencyMs: number; modelUsed: string }> {
+  const ai = getAiClient();
+  const startedAt = Date.now();
+
+  const hasMarkers = /<(?:breath|laugh|gasp)>|\|(?:mhm|dale|yeah)\|/i.test(params.text);
+  const primaryModel: 'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts' =
+    params.preferLite || !hasMarkers ? 'gemini-3.8-flash-lite-tts' : 'gemini-3.8-flash-tts';
+  const fallbackModel: 'gemini-3.8-flash-tts' | 'gemini-3.8-flash-lite-tts' =
+    primaryModel === 'gemini-3.8-flash-tts' ? 'gemini-3.8-flash-lite-tts' : 'gemini-3.8-flash-tts';
+
+  try {
+    const wavBuffer = await generateSingleWithModel(ai, primaryModel, params);
+    return {
+      wavBuffer,
+      latencyMs: Date.now() - startedAt,
+      modelUsed: primaryModel,
+    };
+  } catch (err) {
+    if (isGeminiQuotaError(err)) {
+      console.warn(
+        `[Gemini TTS] Cuota alcanzada en ${primaryModel}; intentando respaldo con ${fallbackModel}.`
+      );
+      const wavBuffer = await generateSingleWithModel(ai, fallbackModel, params);
+      return {
+        wavBuffer,
+        latencyMs: Date.now() - startedAt,
+        modelUsed: fallbackModel,
+      };
+    }
+    throw err;
+  }
 }
 
 export async function synthesizeDialogueSpeech(params: {

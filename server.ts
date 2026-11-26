@@ -38,6 +38,7 @@ import {
   estimateWavDurationSec,
   getIntentionById,
   isValidGeminiVoice,
+  resolveSillyTavernVoice,
   sanitizeId,
   validateCloneProfileInput,
   validateDialogueInput,
@@ -100,6 +101,21 @@ function normalizeOverrides(raw: unknown): ProsodyOverrides {
       ? obj.configuredPrompt.trim().slice(0, 1200)
       : undefined;
   return { pace, warmth, environment, customDirection, intentionId, configuredPrompt };
+}
+
+function verifySillyTavernToken(req: express.Request): boolean {
+  const expected = process.env.VOZSUR_API_TOKEN?.trim();
+  if (!expected) return true;
+
+  const authHeader = typeof req.headers.authorization === 'string' ? req.headers.authorization : '';
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const apiKeyHeader = typeof req.headers['x-api-key'] === 'string' ? req.headers['x-api-key'].trim() : '';
+  const candidate = bearerToken || apiKeyHeader;
+  if (!candidate) return false;
+
+  const a = crypto.createHash('sha256').update(candidate).digest();
+  const b = crypto.createHash('sha256').update(expected).digest();
+  return crypto.timingSafeEqual(a, b);
 }
 
 async function startServer() {
@@ -294,7 +310,7 @@ async function startServer() {
       const overrides = normalizeOverrides(body.overrides);
       const style = buildStyleDirective(voice, overrides);
 
-      const { wavBuffer, latencyMs } = await synthesizeSingleSpeech({
+      const { wavBuffer, latencyMs, modelUsed } = await synthesizeSingleSpeech({
         text: text.trim(),
         style,
         voiceName: voice.baseVoice,
@@ -310,13 +326,17 @@ async function startServer() {
         textPreview: text.trim().slice(0, 140),
         durationSec,
         latencyMs,
-        model: 'gemini-3.8-flash-tts',
+        model: modelUsed,
       });
 
       return res.json({ clip, styleDirective: style });
     } catch (err) {
       const mapped = mapGeminiError(err);
-      console.error('[POST /api/tts/single]', err);
+      if (mapped.status === 429 || mapped.status === 403 || mapped.status === 503) {
+        console.warn('[POST /api/tts/single]', mapped.code, mapped.message);
+      } else {
+        console.error('[POST /api/tts/single]', err);
+      }
       return res.status(mapped.status).json({ error: mapped.message, code: mapped.code });
     }
   });
@@ -402,6 +422,120 @@ async function startServer() {
       const msg = err instanceof Error ? err.message : 'Error al sintetizar con ElevenLabs.';
       console.error('[POST /api/tts/elevenlabs]', err);
       return res.status(status >= 400 ? status : 500).json({ error: msg });
+    }
+  });
+
+  app.get('/v1/audio/voices', async (req, res) => {
+    if (!verifySillyTavernToken(req)) {
+      return res.status(401).json({
+        error: { message: 'Token Bearer inválido o faltante (VOZSUR_API_TOKEN).' },
+      });
+    }
+    try {
+      const voices = await listAllVoices();
+      return res.json({
+        voices: [
+          { id: 'valeria', name: 'Valeria · ElevenLabs', engine: 'elevenlabs', voiceId: '9oPKasc15pfAbMr7N6Gs' },
+          { id: 'barbie', name: 'Barbie · ElevenLabs', engine: 'elevenlabs', voiceId: 'mPteaOsPT4FrQ0lJIVEm' },
+          { id: 'navy', name: 'Navy · ElevenLabs', engine: 'elevenlabs', voiceId: '6IZ0Ae2RE8wd443OMsV2' },
+          ...voices.map((v) => ({
+            id: v.id,
+            name: v.name,
+            engine: 'gemini',
+            region: v.region,
+          })),
+        ],
+      });
+    } catch (err) {
+      console.error('[GET /v1/audio/voices]', err);
+      return res.status(500).json({ error: { message: 'No se pudo listar las voces disponibles.' } });
+    }
+  });
+
+  app.post('/v1/audio/speech', async (req, res) => {
+    if (!verifySillyTavernToken(req)) {
+      return res.status(401).json({
+        error: { message: 'Token Bearer inválido o faltante (VOZSUR_API_TOKEN).' },
+      });
+    }
+
+    try {
+      const body = req.body as {
+        input?: unknown;
+        voice?: unknown;
+        model?: unknown;
+        instructions?: unknown;
+        intention?: unknown;
+      };
+
+      const input = typeof body.input === 'string' ? body.input.trim() : '';
+      if (!input || input.length > 4000) {
+        return res.status(400).json({
+          error: { message: 'El campo "input" debe tener entre 1 y 4.000 caracteres.' },
+        });
+      }
+
+      const voiceParam = typeof body.voice === 'string' ? body.voice.trim() : '';
+      const modelParam = typeof body.model === 'string' ? body.model.trim() : '';
+      const instructions =
+        typeof body.instructions === 'string' ? body.instructions.trim().slice(0, 300) : '';
+      const intentionId: VoiceIntentionId =
+        typeof body.intention === 'string' && ALLOWED_INTENTIONS.has(body.intention)
+          ? (body.intention as VoiceIntentionId)
+          : 'atencion_empatica';
+
+      const target = resolveSillyTavernVoice(voiceParam, modelParam);
+
+      if (target.engine === 'elevenlabs') {
+        const intention = getIntentionById(intentionId);
+        const { mp3Buffer } = await synthesizeElevenLabsSpeech({
+          text: input,
+          voiceId: target.voiceId,
+          modelId: target.modelId,
+          settings: intention.elevenLabsDefaults,
+        });
+        res.setHeader('Content-Type', 'audio/mpeg');
+        res.setHeader('Content-Length', String(mp3Buffer.byteLength));
+        res.setHeader('Cache-Control', 'no-store');
+        return res.send(mp3Buffer);
+      }
+
+      const voices = await listAllVoices();
+      const profile = voices.find((v) => v.id === target.voiceId) ?? voices[0];
+      if (!profile) {
+        return res.status(404).json({ error: { message: 'Perfil de voz no encontrado.' } });
+      }
+
+      const style = buildStyleDirective(profile, {
+        pace: 'natural',
+        warmth: 'equilibrada',
+        environment: 'estudio',
+        intentionId,
+        customDirection: instructions,
+      });
+
+      const { wavBuffer } = await synthesizeSingleSpeech({
+        text: input,
+        style,
+        voiceName: profile.baseVoice,
+        preferLite: true,
+      });
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Content-Length', String(wavBuffer.byteLength));
+      res.setHeader('Cache-Control', 'no-store');
+      return res.send(wavBuffer);
+    } catch (err) {
+      const mapped = mapGeminiError(err);
+      const status =
+        typeof err === 'object' && err !== null && 'statusCode' in err
+          ? Number((err as { statusCode?: unknown }).statusCode)
+          : mapped.status;
+      const msg =
+        err instanceof Error && !err.message.startsWith('{')
+          ? err.message
+          : mapped.message;
+      console.warn('[POST /v1/audio/speech]', status, msg);
+      return res.status(status >= 400 ? status : 500).json({ error: { message: msg } });
     }
   });
 
@@ -522,7 +656,11 @@ async function startServer() {
       return res.json({ clip, styleDirective: agentStyle });
     } catch (err) {
       const mapped = mapGeminiError(err);
-      console.error('[POST /api/tts/dialogue]', err);
+      if (mapped.status === 429 || mapped.status === 403 || mapped.status === 503) {
+        console.warn('[POST /api/tts/dialogue]', mapped.code, mapped.message);
+      } else {
+        console.error('[POST /api/tts/dialogue]', err);
+      }
       return res.status(mapped.status).json({ error: mapped.message, code: mapped.code });
     }
   });
@@ -561,10 +699,11 @@ async function startServer() {
         }
 
         try {
-          const { wavBuffer, latencyMs } = await synthesizeSingleSpeech({
+          const { wavBuffer, latencyMs, modelUsed } = await synthesizeSingleSpeech({
             text,
             style,
             voiceName: voice.baseVoice,
+            preferLite: true,
           });
           const durationSec = estimateWavDurationSec(wavBuffer.byteLength);
           const clip = await saveClipAudio(wavBuffer, {
@@ -575,7 +714,7 @@ async function startServer() {
             textPreview: text.slice(0, 140),
             durationSec,
             latencyMs,
-            model: 'gemini-3.8-flash-tts',
+            model: modelUsed,
           });
           results.push({
             id,

@@ -6,12 +6,14 @@ import {
   buildExportConfigFilename,
   buildExportConfigPayload,
   buildNodeSnippet,
+  buildSillyTavernVoiceMap,
   buildStyleDirective,
   estimateMp3DurationSec,
   estimateWavDurationSec,
   formatDuration,
   isValidElevenLabsVoiceId,
   isValidGeminiVoice,
+  resolveSillyTavernVoice,
   sanitizeId,
   validateCloneProfileInput,
   validateDialogueInput,
@@ -308,5 +310,57 @@ test('buildExportConfigPayload includes ElevenLabs preset and intention when eng
   assert.equal(exported.configuredPrompt, 'Custom prompt directive.');
   assert.equal(exported.requestPayload.voiceId, 'EXAVITQu4vr4xnSDxMaL');
   assert.equal(exported.requestPayload.modelId, 'eleven_multilingual_v2');
+});
+
+test('resolveSillyTavernVoice maps Valeria/Barbie/Navy presets, custom IDs, and Argentine profiles', () => {
+  const valeria = resolveSillyTavernVoice('valeria');
+  assert.equal(valeria.engine, 'elevenlabs');
+  assert.equal(valeria.voiceId, '9oPKasc15pfAbMr7N6Gs');
+
+  const barbie = resolveSillyTavernVoice('preset-2');
+  assert.equal(barbie.engine, 'elevenlabs');
+  assert.equal(barbie.voiceId, 'mPteaOsPT4FrQ0lJIVEm');
+
+  const navy = resolveSillyTavernVoice('6IZ0Ae2RE8wd443OMsV2');
+  assert.equal(navy.engine, 'elevenlabs');
+  assert.equal(navy.voiceId, '6IZ0Ae2RE8wd443OMsV2');
+
+  const julieta = resolveSillyTavernVoice('julieta-misiones');
+  assert.equal(julieta.engine, 'gemini');
+  assert.equal(julieta.voiceId, 'julieta-misiones');
+
+  const openaiFallback = resolveSillyTavernVoice('nova', 'elevenlabs');
+  assert.equal(openaiFallback.engine, 'elevenlabs');
+  assert.equal(openaiFallback.voiceId, '9oPKasc15pfAbMr7N6Gs');
+
+  const voiceMap = buildSillyTavernVoiceMap([
+    {
+      slot: 1,
+      label: 'Valeria',
+      voiceId: '9oPKasc15pfAbMr7N6Gs',
+      modelId: 'eleven_multilingual_v2',
+      notes: '',
+      updatedAt: '',
+    },
+    {
+      slot: 2,
+      label: 'Barbie',
+      voiceId: 'mPteaOsPT4FrQ0lJIVEm',
+      modelId: 'eleven_multilingual_v2',
+      notes: '',
+      updatedAt: '',
+    },
+    {
+      slot: 3,
+      label: 'Navy',
+      voiceId: '6IZ0Ae2RE8wd443OMsV2',
+      modelId: 'eleven_flash_v2_5',
+      notes: '',
+      updatedAt: '',
+    },
+  ]);
+  assert.match(voiceMap, /Valeria: 9oPKasc15pfAbMr7N6Gs/);
+  assert.match(voiceMap, /Barbie: mPteaOsPT4FrQ0lJIVEm/);
+  assert.match(voiceMap, /Navy: 6IZ0Ae2RE8wd443OMsV2/);
 });
 
